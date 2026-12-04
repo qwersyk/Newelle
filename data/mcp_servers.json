@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_revision": 5,
+  "catalog_revision": 6,
   "applications": [
     {
       "id": "parallel_search",
@@ -913,6 +913,24 @@
         },
         "auth": {
           "type": "none"
+        }
+      }
+    },
+    {
+      "id": "logbrew",
+      "name": "LogBrew",
+      "description": "Read production errors with their stack traces, logs, traces, and releases, and resolve, assign, or prioritize issues in LogBrew.",
+      "logo_url": "https://logbrew.co/favicon.ico",
+      "setup": {
+        "instructions": "Your browser will open so you can sign in to LogBrew and approve access.",
+        "help_url": "https://docs.logbrew.co/guides/mcp"
+      },
+      "server": {
+        "type": "http",
+        "title": "LogBrew",
+        "url": "https://logbrew.co/mcp",
+        "auth": {
+          "type": "oauth"
         }
       }
     }
