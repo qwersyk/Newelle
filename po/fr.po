@@ -4,14 +4,15 @@ msgstr ""
 "Project-Id-Version: Newelle 1.6.1\n"
 "Report-Msgid-Bugs-To: https://github.com/qwersyk/Newelle/issues\n"
 "POT-Creation-Date: 2026-11-27 20:48+0100\n"
-"PO-Revision-Date: 2026-11-11 10:17+0100\n"
-"Last-Translator: Yehor Hliebov <qsk@gmx.at>\n"
+"PO-Revision-Date: 2026-12-05 11:27+0100\n"
+"Last-Translator: Dadu042\n"
 "Language-Team: French <qsk@gmx.at>\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
+"X-Generator: Poedit 3.10\n"
 
 #: data/io.github.qwersyk.Newelle.desktop.in:2
 #: data/io.github.qwersyk.Newelle.metainfo.xml.in:7
@@ -24,7 +25,7 @@ msgstr "Newelle : Votre chatbot avancé"
 
 #: data/io.github.qwersyk.Newelle.desktop.in:10
 msgid "ai;assistant;chat;chatgpt;gpt;llm;ollama;"
-msgstr "ai;assistant;chat;chatgpt;gpt;llm;ollama;"
+msgstr "ai;ia;assistant;chat;tchat;chatgpt;gpt;llm;ollama;"
 
 #: data/io.github.qwersyk.Newelle.desktop.in:14
 #: src/ui/widgets/chat_history.py:778
@@ -241,7 +242,7 @@ msgid ""
 msgstr ""
 "Fonctionne hors ligne. Modèle optimisé pour la détection de mots "
 "d’activation. Le modèle renvoie tout mot d’activation répertorié qu’il "
-"détecte."
+"détecte"
 
 #: src/constants.py:170
 msgid "CMU Sphinx"
@@ -404,7 +405,7 @@ msgid ""
 msgstr ""
 "Modèle d’embeddings local léger à la pointe de la technologie. Fonctionne "
 "hors ligne et utilise très peu de ressources. Recommandé pour les usages "
-"multilingues."
+"multilingues"
 
 #: src/constants.py:311
 msgid "Ollama Embedding"
@@ -427,7 +428,7 @@ msgid ""
 "support"
 msgstr ""
 "Exécutez localement des modèles d’embeddings avec LlamaCPP et la prise en "
-"charge de l’accélération matérielle."
+"charge de l’accélération matérielle"
 
 #: src/constants.py:330
 msgid "Use Google Gemini API to get embeddings"
@@ -667,7 +668,7 @@ msgid ""
 "automatically if todo tool is disabled"
 msgstr ""
 "Indications sur l’utilisation des listes de tâches. Ce prompt est "
-"automatiquement désactivé si l’outil de gestion des tâches est désactivé."
+"automatiquement désactivé si l’outil de gestion des tâches est désactivé"
 
 #: src/constants.py:724 src/ui/settings.py:99 src/ui/settings.py:866
 #: src/ui/subagents.py:334 src/ui/subagents.py:477
@@ -1583,19 +1584,19 @@ msgstr "CPU (OpenBLAS)"
 #: src/handlers/llama_cpp_installer.py:17
 #: src/handlers/stt/whispercpp_handler.py:79
 msgid "Nvidia (CUDA)"
-msgstr ""
+msgstr "Nvidia (CUDA)"
 
 #: src/handlers/image_generator/stablediffusion_cpp_handler.py:559
 #: src/handlers/llama_cpp_installer.py:18
 #: src/handlers/stt/whispercpp_handler.py:80
 msgid "AMD (ROCm)"
-msgstr ""
+msgstr "AMD (ROCm)"
 
 #: src/handlers/image_generator/stablediffusion_cpp_handler.py:560
 #: src/handlers/llama_cpp_installer.py:19
 #: src/handlers/stt/whispercpp_handler.py:81
 msgid "Any GPU (Vulkan)"
-msgstr ""
+msgstr "N'importe quel GPU (Vulkan)"
 
 #: src/handlers/image_generator/stablediffusion_cpp_handler.py:615
 msgid "Stable Diffusion model to use"
@@ -2160,6 +2161,7 @@ msgstr "Finalisation du fichier de modèle"
 #: src/handlers/image_generator/stablediffusion_cpp_handler.py:2407
 msgid "Runs local Stable Diffusion models for image generation"
 msgstr ""
+"Exécute des modèles locaux de Stable Diffusion pour la génération d’images"
 
 #: src/handlers/interfaces/api_handler.py:73
 #: src/handlers/interfaces/gui_api_handler.py:33
@@ -2380,19 +2382,19 @@ msgstr ""
 
 #: src/handlers/llama_cpp_installer.py:20
 msgid "Intel (OpenVINO)"
-msgstr ""
+msgstr "Intel (OpenVINO)"
 
 #: src/handlers/llama_cpp_installer.py:21
 msgid "Intel (SYCL FP32)"
-msgstr ""
+msgstr "Intel (SYCL FP32)"
 
 #: src/handlers/llama_cpp_installer.py:22
 msgid "Intel (SYCL FP16)"
-msgstr ""
+msgstr "Intel (SYCL FP16)"
 
 #: src/handlers/llama_cpp_installer.py:217
 msgid "Runs local GGUF models for chat and embeddings"
-msgstr ""
+msgstr "Exécute des modèles locaux GGUF pour le chat et les intégrations"
 
 #: src/handlers/llm/claude_handler.py:38 src/handlers/llm/ollama_handler.py:298
 #: src/handlers/llm/openai_handler.py:955 src/ui/scheduled_tasks.py:199
@@ -2907,7 +2909,7 @@ msgid ""
 "Video Input"
 msgstr ""
 "L’API Responses nécessite des images vidéo échantillonnées ; sélectionnez "
-"« Échantillonner des images » pour l’entrée vidéo."
+"« Échantillonner des images » pour l’entrée vidéo"
 
 #: src/handlers/llm/openai_handler.py:956
 msgid "Minimal"
@@ -3008,7 +3010,7 @@ msgstr "Similarité minimale pour l’ajout automatique au contexte (0-1)"
 #: src/handlers/websearch/tavily.py:21
 #: src/handlers/websearch/tinyfish_handler.py:14
 msgid "Max Results"
-msgstr "Résultats max."
+msgstr "Résultats max"
 
 #: src/handlers/memory/agentic_memory_handler.py:73
 msgid "Maximum number of results to return from search"
@@ -3139,7 +3141,7 @@ msgid ""
 "the shared memory used by other profiles"
 msgstr ""
 "Le profil « {profile} » utilise ses propres souvenirs et son propre résumé, "
-"séparés de la mémoire partagée utilisée par les autres profils."
+"séparés de la mémoire partagée utilisée par les autres profils"
 
 #: src/handlers/memory/long_term_memory_handler.py:165
 msgid "Automatic Retrieval"
@@ -3151,7 +3153,7 @@ msgid ""
 "not affected"
 msgstr ""
 "Quand rechercher d’anciens souvenirs et les ajouter au prompt. Le résumé de "
-"l’utilisateur n’est pas affecté."
+"l’utilisateur n’est pas affecté"
 
 #: src/handlers/memory/long_term_memory_handler.py:167
 msgid "On every message"
@@ -3586,7 +3588,7 @@ msgid ""
 msgstr ""
 "Indexer tous les documents de votre dossier de documents. Vous devez "
 "exécuter cette opération chaque fois que vous modifiez ou créez un document, "
-"changez d’analyseur de documents ou changez de modèle d’embeddings."
+"changez d’analyseur de documents ou changez de modèle d’intégration"
 
 #: src/handlers/stt/custom_handler.py:13 src/handlers/tts/custom_handler.py:17
 msgid "Command to execute"
@@ -3796,7 +3798,7 @@ msgstr "Finalisation du modèle"
 
 #: src/handlers/stt/whispercpp_handler.py:548
 msgid "Runs local Whisper models for speech recognition"
-msgstr ""
+msgstr "Exécute des modèles locaux Whisper pour la reconnaissance vocale"
 
 #: src/handlers/stt/witai_handler.py:14
 msgid "Server Access Token for wit.ai"
@@ -4524,61 +4526,62 @@ msgstr ""
 #: src/ui/dependency_manager.py:44 src/ui/dependency_manager.py:564
 #: src/ui/settings.py:815 src/window.py:170
 msgid "Dependencies"
-msgstr ""
+msgstr "Dépendances"
 
 #: src/ui/dependency_manager.py:68
 msgid "Reload"
-msgstr ""
+msgstr "Recharger"
 
 #: src/ui/dependency_manager.py:75
 msgid "Search packages"
-msgstr ""
+msgstr "Chercher paquets"
 
 #: src/ui/dependency_manager.py:80
 msgid "Check for updates"
-msgstr ""
+msgstr "Vérifier si mises à jour"
 
 #: src/ui/dependency_manager.py:89
 msgid "Search packages…"
-msgstr ""
+msgstr "Chercher paquets …"
 
 #: src/ui/dependency_manager.py:108
 msgid "Restart Newelle to apply the dependency changes"
-msgstr ""
+msgstr "Redémarrer Newelle pour appliquer les modifications de dépendance(s)"
 
 #: src/ui/dependency_manager.py:124
 msgid "Working…"
-msgstr ""
+msgstr "En cours …"
 
 #: src/ui/dependency_manager.py:150
 msgid "Reading installed packages"
-msgstr ""
+msgstr "Lecture des packages installés"
 
 #: src/ui/dependency_manager.py:202
 #, python-brace-format
 msgid "Could not read the installed packages: {error}"
-msgstr ""
+msgstr "Impossible de lire les paquets installés : {error}"
 
 #: src/ui/dependency_manager.py:215
 msgid "Checking for updates"
-msgstr ""
+msgstr "Vérification mises à jour"
 
 #: src/ui/dependency_manager.py:241
 msgid "Could not check for updates. Check your internet connection."
 msgstr ""
+"Impossible de vérifier les mises à jour. Vérifiez votre connexion Internet."
 
 #: src/ui/dependency_manager.py:243
 msgid "Everything is up to date"
-msgstr ""
+msgstr "Tout est à jour"
 
 #: src/ui/dependency_manager.py:245
 msgid "1 update available"
-msgstr ""
+msgstr "1 mise à jour disponible"
 
 #: src/ui/dependency_manager.py:247
 #, python-brace-format
 msgid "{count} updates available"
-msgstr ""
+msgstr "{count}  mises à jour disponibles"
 
 #: src/ui/dependency_manager.py:293 src/utility/download_manager.py:224
 #: src/utility/runtime_installer.py:342
@@ -4588,67 +4591,67 @@ msgstr "Annulé"
 #: src/ui/dependency_manager.py:297
 #, python-brace-format
 msgid "Operation failed: {error}"
-msgstr ""
+msgstr "Opération échouée : {error}"
 
 #: src/ui/dependency_manager.py:315
 #, python-brace-format
 msgid "Installing {name}"
-msgstr ""
+msgstr "Installation de {name}"
 
 #: src/ui/dependency_manager.py:317
 #, python-brace-format
 msgid "{name} installed"
-msgstr ""
+msgstr "{name} installé"
 
 #: src/ui/dependency_manager.py:325
 msgid "Updating packages"
-msgstr ""
+msgstr "Mise à jour paquet(s)"
 
 #: src/ui/dependency_manager.py:327
 msgid "Packages updated"
-msgstr ""
+msgstr "Paquets mis à jour"
 
 #: src/ui/dependency_manager.py:332
 msgid "Removing packages"
-msgstr ""
+msgstr "Retrait paquets"
 
 #: src/ui/dependency_manager.py:334
 #, python-brace-format
 msgid "Removed {names}"
-msgstr ""
+msgstr "Retiré {names}"
 
 #: src/ui/dependency_manager.py:334
 msgid "Nothing to remove"
-msgstr ""
+msgstr "Rien à retirer"
 
 #: src/ui/dependency_manager.py:342 src/utility/dependency_manager.py:528
 #, python-brace-format
 msgid "Update {name}"
-msgstr ""
+msgstr "Mettre à jour {name}"
 
 #: src/ui/dependency_manager.py:350
 #, python-brace-format
 msgid "Updating {name}"
-msgstr ""
+msgstr "Mise à jour de {name}"
 
 #: src/ui/dependency_manager.py:352
 #, python-brace-format
 msgid "{name} updated"
-msgstr ""
+msgstr "{name} mis à jour"
 
 #: src/ui/dependency_manager.py:359
 #, python-brace-format
 msgid "Removing {name}"
-msgstr ""
+msgstr "Retrait en cours de {name}"
 
 #: src/ui/dependency_manager.py:361
 #, python-brace-format
 msgid "{name} removed"
-msgstr ""
+msgstr "{name} retiré"
 
 #: src/ui/dependency_manager.py:367 src/utility/dependency_manager.py:518
 msgid "Cleaning up old versions"
-msgstr ""
+msgstr "Nettoyage anciennes versions"
 
 #: src/ui/dependency_manager.py:369
 #, python-brace-format
@@ -4658,27 +4661,30 @@ msgstr ""
 #: src/ui/dependency_manager.py:390
 #, python-brace-format
 msgid "and {count} more"
-msgstr ""
+msgstr "et {count} de plus"
 
 #: src/ui/dependency_manager.py:404
 #, python-brace-format
 msgid ""
 "It is used by {owners}. They will offer to install it again when needed."
 msgstr ""
+"Est utilisé par {owners}. Ils proposeront de l’installer à nouveau si "
+"nécessaire."
 
 #: src/ui/dependency_manager.py:410
 #, python-brace-format
 msgid "These packages depend on it and may stop working: {names}"
 msgstr ""
+"Ces paquets en dépendent et risquent de cesser de fonctionner : {names}"
 
 #: src/ui/dependency_manager.py:416
 #, python-brace-format
 msgid "These dependencies would no longer be needed: {names}"
-msgstr ""
+msgstr "Ces dépendances ne seraient plus nécessaires : {names}"
 
 #: src/ui/dependency_manager.py:424
 msgid "Remove With Dependencies"
-msgstr ""
+msgstr "Retirer avec des dépendances"
 
 #: src/ui/dependency_manager.py:427 src/ui/dependency_manager.py:461
 #: src/ui/dependency_manager.py:472 src/ui/dependency_manager.py:660
@@ -4697,29 +4703,31 @@ msgstr "Supprimer {name} ?"
 
 #: src/ui/dependency_manager.py:437
 msgid "The package will be deleted from the pip path."
-msgstr ""
+msgstr "Le paquet sera supprimé du chemin Pip."
 
 #: src/ui/dependency_manager.py:447
 #, python-brace-format
 msgid "It is used by {owners}. You can install it again from their settings."
 msgstr ""
+"Il est utilisé par {owners}. Vous pouvez l’installer à nouveau depuis leurs "
+"paramètres."
 
 #: src/ui/dependency_manager.py:460
 msgid "The component will be deleted."
-msgstr ""
+msgstr "Le composant sera supprimé."
 
 #: src/ui/dependency_manager.py:470
 msgid "Remove Unused Dependencies?"
-msgstr ""
+msgstr "Retirer les dépendances inutilisées ?"
 
 #: src/ui/dependency_manager.py:471
 #, python-brace-format
 msgid "No installed package needs these anymore: {names}"
-msgstr ""
+msgstr "Aucun paquet installé n’a besoin de ceux-ci désormais : {names}"
 
 #: src/ui/dependency_manager.py:481
 msgid "Update All Packages?"
-msgstr ""
+msgstr "Mettre à jour tous les paquets ?"
 
 #: src/ui/dependency_manager.py:482
 #, python-brace-format
@@ -4727,65 +4735,72 @@ msgid ""
 "These packages will be updated to their latest compatible versions, together "
 "with their dependencies: {names}"
 msgstr ""
+"Ces paquets seront mis à jour avec leurs dernières versions compatibles, "
+"ainsi que leurs dépendances : {names}"
 
 #: src/ui/dependency_manager.py:491
 msgid "Remove All Dependencies?"
-msgstr ""
+msgstr "Retirer toues les dépendances ?"
 
 #: src/ui/dependency_manager.py:492
 msgid ""
 "Every optional package will be deleted. Providers and extensions will ask to "
 "install them again when needed."
 msgstr ""
+"Chaque paquet optionnel sera supprimé. Les fournisseurs et les extensions "
+"demanderont de les réinstaller si nécessaire."
 
 #: src/ui/dependency_manager.py:493 src/ui/dependency_manager.py:678
 msgid "Remove All"
-msgstr ""
+msgstr "Tout retirer"
 
 #: src/ui/dependency_manager.py:495
 msgid "Removing all packages"
-msgstr ""
+msgstr "Retirer tous paquets"
 
 #: src/ui/dependency_manager.py:497
 msgid "All dependencies removed"
-msgstr ""
+msgstr "Toutes dépendances retirées"
 
 #: src/ui/dependency_manager.py:545
 msgid "Components"
-msgstr ""
+msgstr "Composant(e)s"
 
 #: src/ui/dependency_manager.py:546
 msgid "Runtimes and tools installed by providers and extensions"
-msgstr ""
+msgstr "Exécuteurs et outils installés par les fournisseurs et les extensions"
 
 #: src/ui/dependency_manager.py:556
 msgid "Installed Packages"
-msgstr ""
+msgstr "Paquets installés"
 
 #: src/ui/dependency_manager.py:557
 msgid "Packages requested by providers, extensions, or installed manually"
 msgstr ""
+"Paquets requis par des fournisseurs, des extensions ou installés manuellement"
 
 #: src/ui/dependency_manager.py:565
 msgid "Packages installed because other packages need them"
-msgstr ""
+msgstr "Paquets installés car d’autres paquets en ont besoin"
 
 #: src/ui/dependency_manager.py:573
 msgid "No Dependencies Installed"
-msgstr ""
+msgstr "Aucune dépendance installée"
 
 #: src/ui/dependency_manager.py:574
 msgid ""
 "Optional packages installed by providers and extensions will appear here."
 msgstr ""
+"Les paquets optionnels installés par les fournisseurs et les extensions "
+"apparaîtront ici."
 
 #: src/ui/dependency_manager.py:579
 msgid "No Results"
-msgstr ""
+msgstr "Pas de résultat"
 
 #: src/ui/dependency_manager.py:601 src/ui/dependency_manager.py:774
 msgid "Open folder"
-msgstr ""
+msgstr "Ouvrir dossier"
 
 #: src/ui/dependency_manager.py:610 src/ui/extension.py:49
 #: src/ui/mcp_catalog.py:1792 src/ui/model_library.py:339
@@ -4800,65 +4815,65 @@ msgstr "Installé"
 #: src/ui/dependency_manager.py:611
 #, python-brace-format
 msgid "{count} packages · {size}"
-msgstr ""
+msgstr "{count} paquets · {size}"
 
 #: src/ui/dependency_manager.py:619
 msgid "Install a package (for example requests or numpy==2.0)"
-msgstr ""
+msgstr "Installer un paquet (par exemple requests ou numpy==2.0)"
 
 #: src/ui/dependency_manager.py:628
 msgid "Maintenance"
-msgstr ""
+msgstr "Maintenance"
 
 #: src/ui/dependency_manager.py:633
 msgid "Updates Available"
-msgstr ""
+msgstr "Mises à jour disponibles"
 
 #: src/ui/dependency_manager.py:634
 #, python-brace-format
 msgid "{count} packages can be updated"
-msgstr ""
+msgstr "{count} paquet peut être mis à jour"
 
 #: src/ui/dependency_manager.py:635
 msgid "1 package can be updated"
-msgstr ""
+msgstr "1 paquet peut être mis à jour"
 
 #: src/ui/dependency_manager.py:636
 msgid "Update All"
-msgstr ""
+msgstr "Tout mettre à jour"
 
 #: src/ui/dependency_manager.py:642 src/ui/dependency_manager.py:647
 msgid "Updates"
-msgstr ""
+msgstr "Mises à jour"
 
 #: src/ui/dependency_manager.py:643
 msgid "All packages are up to date"
-msgstr ""
+msgstr "Tous les paquets sont à jour"
 
 #: src/ui/dependency_manager.py:648
 msgid "Look for newer versions of the installed packages"
-msgstr ""
+msgstr "Rechercher les versions plus récentes des paquets installés"
 
 #: src/ui/dependency_manager.py:649
 msgid "Check"
-msgstr ""
+msgstr "Vérifie"
 
 #: src/ui/dependency_manager.py:657
 msgid "Unused Dependencies"
-msgstr ""
+msgstr "Tout mettre à jour"
 
 #: src/ui/dependency_manager.py:658
 #, python-brace-format
 msgid "{count} packages are no longer needed by anything"
-msgstr ""
+msgstr "{count} paquets ne sont plus nécessaires par quoi que ce soit"
 
 #: src/ui/dependency_manager.py:659
 msgid "1 package is no longer needed by anything"
-msgstr ""
+msgstr "1 paquet n’est plus nécessaire par quoi que ce soit"
 
 #: src/ui/dependency_manager.py:668
 msgid "Old Versions"
-msgstr ""
+msgstr "Vieilles versions"
 
 #: src/ui/dependency_manager.py:669
 #, python-brace-format
@@ -4867,47 +4882,47 @@ msgstr ""
 
 #: src/ui/dependency_manager.py:670
 msgid "Clean Up"
-msgstr ""
+msgstr "Nettoyer"
 
 #: src/ui/dependency_manager.py:676
 msgid "Remove All Dependencies"
-msgstr ""
+msgstr "Retirer toutes les dépendances"
 
 #: src/ui/dependency_manager.py:677
 msgid "Delete every optional package installed by Newelle"
-msgstr ""
+msgstr "Supprimer tous les paquets optionnels installés par Newelle"
 
 #: src/ui/dependency_manager.py:697 src/ui/dependency_manager.py:716
 #, python-brace-format
 msgid "{current} → {latest}"
-msgstr ""
+msgstr "{current} → {latest}"
 
 #: src/ui/dependency_manager.py:700 src/ui/dependency_manager.py:721
 #, python-brace-format
 msgid "Used by {owners}"
-msgstr ""
+msgstr "Utilisé(s) par {owners}"
 
 #: src/ui/dependency_manager.py:702
 msgid "Installed manually"
-msgstr ""
+msgstr "Installé(s) manuellement"
 
 #: src/ui/dependency_manager.py:704
 #, python-brace-format
 msgid "Required by {names}"
-msgstr ""
+msgstr "Requis par {names}"
 
 #: src/ui/dependency_manager.py:708
 msgid "Unused"
-msgstr ""
+msgstr "Inutilisé(e)"
 
 #: src/ui/dependency_manager.py:714
 msgid "Unknown version"
-msgstr ""
+msgstr "Version inconnue"
 
 #: src/ui/dependency_manager.py:733 src/ui/dependency_manager.py:793
 #, python-brace-format
 msgid "Update to {version}"
-msgstr ""
+msgstr "Mettre à jour vers {version}"
 
 #: src/ui/dependency_manager.py:749 src/ui/dependency_manager.py:809
 #: src/ui/settings.py:1180 src/ui/settings.py:4356 src/ui/skill_creator.py:372
@@ -4917,19 +4932,19 @@ msgstr "Description"
 
 #: src/ui/dependency_manager.py:752 src/ui/dependency_manager.py:811
 msgid "Used by"
-msgstr ""
+msgstr "Utilisé par"
 
 #: src/ui/dependency_manager.py:814
 msgid "Depends on"
-msgstr ""
+msgstr "Dépend de"
 
 #: src/ui/dependency_manager.py:817
 msgid "Required by"
-msgstr ""
+msgstr "Requis par"
 
 #: src/ui/dependency_manager.py:820
 msgid "Old versions"
-msgstr ""
+msgstr "Vieilles versions"
 
 #: src/ui/downloads.py:34 src/window.py:169
 msgid "Downloads"
@@ -6718,7 +6733,7 @@ msgstr "Ajouter un fournisseur LLM personnalisé"
 
 #: src/ui/settings.py:127
 msgid "Test connection with the selected LLM"
-msgstr ""
+msgstr "Tester la connexion avec le LLM sélectionné"
 
 #: src/ui/settings.py:140 src/ui/settings.py:163
 msgid "Other LLMs"
@@ -6793,11 +6808,13 @@ msgstr "Choisissez la synthèse vocale à utiliser"
 
 #: src/ui/settings.py:247
 msgid "Speak Only Quoted Text"
-msgstr ""
+msgstr "Énoncer uniquement le texte cité"
 
 #: src/ui/settings.py:248
 msgid "Read aloud only the phrases between quotes, for example \"Hello!\""
 msgstr ""
+"Lire à voix haute uniquement les phrases entre guillemets, par exemple "
+"« Bonjour ! »"
 
 #: src/ui/settings.py:254
 msgid "Speech To Text Engine"
@@ -6837,19 +6854,23 @@ msgstr ""
 
 #: src/ui/settings.py:287
 msgid "Wakeword messages during a reply"
-msgstr ""
+msgstr "Messages de mot d'activation pendant une réponse"
 
 #: src/ui/settings.py:288
 msgid "Choose how to send wakeword messages while the chat is replying"
 msgstr ""
+"Choisir comment envoyer des messages de mot d'activation pendant que le chat "
+"répond"
 
 #: src/ui/settings.py:292
 msgid "Interrupt TTS"
-msgstr ""
+msgstr "Interrompre TTS"
 
 #: src/ui/settings.py:293
 msgid "Stop the voice reply when the wakeword is said while it is speaking"
 msgstr ""
+"Arrêtez la réponse vocale lorsque le mot d'activation est prononcé pendant "
+"que cela parle."
 
 #: src/ui/settings.py:300
 msgid "Detection Method"
@@ -6878,13 +6899,15 @@ msgstr ""
 
 #: src/ui/settings.py:339
 msgid "TTS Stop Words"
-msgstr ""
+msgstr "Mots d’arrêt TTS"
 
 #: src/ui/settings.py:340
 msgid ""
 "Words that stop the voice reply while it is speaking, even without the "
 "wakeword (multiple separated by comma)"
 msgstr ""
+"Mots qui arrêtent la réponse vocale pendant que cela parle, même sans le mot "
+"d'activation (multiples séparés par une virgule)"
 
 #: src/ui/settings.py:353
 msgid "Wakeword Engine"
@@ -7290,10 +7313,12 @@ msgid ""
 "Install, update and remove the Python packages and runtimes used by "
 "providers and extensions"
 msgstr ""
+"Installer, mettre à jour et supprimer les paquets et environnements "
+"d’exécution Python utilisés par les fournisseurs et les extensions"
 
 #: src/ui/settings.py:816
 msgid "Manage"
-msgstr ""
+msgstr "Gérer"
 
 #: src/ui/settings.py:871 src/ui/usage.py:94
 msgid "Usage"
@@ -7411,7 +7436,7 @@ msgid ""
 "scheduled tasks. Set to 0 for unlimited"
 msgstr ""
 "Nombre maximal d’appels d’outils que le modèle peut effectuer pour une "
-"requête, tâches planifiées comprises. Indiquez 0 pour une valeur illimitée."
+"requête, tâches planifiées comprises. Indiquez 0 pour une valeur illimitée"
 
 #: src/ui/settings.py:1447 src/ui/widgets/mode_editor.py:315
 msgid "tools"
@@ -8193,7 +8218,7 @@ msgstr "Dossier personnalisé"
 
 #: src/ui/settings.py:3600
 msgid "Queue until the reply ends"
-msgstr ""
+msgstr "Mettre en file d’attente jusqu’à la fin de la réponse"
 
 #: src/ui/settings.py:3601
 msgid "Steer the next model request"
@@ -8245,11 +8270,13 @@ msgstr "Toujours utiliser le même chat pour la pastille vocale"
 
 #: src/ui/settings.py:3665
 msgid "Voice messages during a reply"
-msgstr ""
+msgstr "Messages vocaux pendant une réponse"
 
 #: src/ui/settings.py:3666
 msgid "Choose how to send Voice Mode messages while the chat is replying"
 msgstr ""
+"Choisissez comment envoyer des messages en mode vocal pendant que le chat "
+"répond"
 
 #: src/ui/settings.py:3670
 msgid "Pill position"
@@ -8474,6 +8501,8 @@ msgstr "Supprimer ce fournisseur de LLM"
 #, python-brace-format
 msgid "{model}: dependencies not installed, use the download button on its row"
 msgstr ""
+"{model} : dépendances non installées, utilisez le bouton de téléchargement "
+"sur sa ligne"
 
 #: src/ui/settings.py:4022
 #, python-brace-format
@@ -8483,12 +8512,12 @@ msgstr ""
 #: src/ui/settings.py:4055
 #, python-brace-format
 msgid "{model}: connection successful"
-msgstr ""
+msgstr "{model} : connexion réussie"
 
 #: src/ui/settings.py:4058
 #, python-brace-format
 msgid "{model}: connection failed"
-msgstr ""
+msgstr "{model} : connexion échouée"
 
 #: src/ui/settings.py:4119
 msgid "Click the download button on this row to install optional dependencies."
@@ -8585,7 +8614,7 @@ msgstr "Donner le focus à la boîte de message"
 
 #: src/ui/shortcuts.py:23
 msgid "Queue message while generating"
-msgstr ""
+msgstr "Message de file d’attente lors de la génération"
 
 #: src/ui/shortcuts.py:27
 msgid "Send steering message while generating"
@@ -9912,7 +9941,7 @@ msgstr "Nouveau Chat"
 
 #: src/ui/widgets/chat_history.py:800
 msgid "Ask anything to start a new conversation"
-msgstr ""
+msgstr "Demandez n’importe quoi pour commencer une nouvelle conversation"
 
 #: src/ui/widgets/chat_history.py:1187 src/ui/widgets/chat_history.py:1224
 msgid "Click to hide this warning"
@@ -9944,7 +9973,7 @@ msgstr "Copier"
 
 #: src/ui/widgets/chat_history.py:1319 src/ui/widgets/chat_history.py:1829
 msgid "Read aloud"
-msgstr ""
+msgstr "Lire à voix haute"
 
 #: src/ui/widgets/chat_history.py:1329
 msgid "Show prompt"
@@ -9956,15 +9985,15 @@ msgstr "Créer une branche du chat"
 
 #: src/ui/widgets/chat_history.py:1773
 msgid "This message has nothing to read aloud"
-msgstr ""
+msgstr "Ce message n’a rien à lire à voix haute"
 
 #: src/ui/widgets/chat_history.py:1794
 msgid "Stop"
-msgstr ""
+msgstr "Stopper"
 
 #: src/ui/widgets/chat_history.py:1837
 msgid "Could not read the message aloud"
-msgstr ""
+msgstr "Échec de lecture du message à voix haute"
 
 #: src/ui/widgets/chat_history.py:1861
 msgid "You can't edit a message while the program is running."
@@ -10017,7 +10046,7 @@ msgstr ""
 #: src/ui/widgets/chat_tab.py:307 src/ui/widgets/chat_tab.py:1153
 #, python-brace-format
 msgid "{action} ({shortcut})"
-msgstr ""
+msgstr "{action} ({shortcut})"
 
 #: src/ui/widgets/chat_tab.py:473
 msgid "Input options"
@@ -10030,7 +10059,7 @@ msgstr "Mode : {0}"
 
 #: src/ui/widgets/chat_tab.py:698
 msgid "Wait for the current response before running a command"
-msgstr ""
+msgstr "Attendre la réponse actuelle avant d’exécuter une commande"
 
 #: src/ui/widgets/chat_tab.py:731
 msgid "Wait for the current operation to finish before compacting"
@@ -10098,11 +10127,11 @@ msgstr "Brouillon enregistré"
 #: src/ui/widgets/chat_tab.py:1072
 #, python-brace-format
 msgid "Pending messages ({count})"
-msgstr ""
+msgstr "Messages en attente ({count})"
 
 #: src/ui/widgets/chat_tab.py:1087
 msgid "Pending messages"
-msgstr ""
+msgstr "Messages en attente"
 
 #: src/ui/widgets/chat_tab.py:1090
 msgid "Steering"
@@ -10110,19 +10139,19 @@ msgstr ""
 
 #: src/ui/widgets/chat_tab.py:1090
 msgid "Queued"
-msgstr ""
+msgstr "En file d'attente"
 
 #: src/ui/widgets/chat_tab.py:1098
 msgid "Remove pending message"
-msgstr ""
+msgstr "Retirer message en file d'attente"
 
 #: src/ui/widgets/chat_tab.py:1108
 msgid "Send next pending message"
-msgstr ""
+msgstr "Envoyer message suivant en file d'attente"
 
 #: src/ui/widgets/chat_tab.py:1150
 msgid "Queue message"
-msgstr ""
+msgstr "Mettre message en file d'attente"
 
 #: src/ui/widgets/chat_tab.py:1345
 msgid "The message cannot be sent until the program is finished"
@@ -10916,26 +10945,28 @@ msgstr "Répondu"
 
 #: src/ui/widgets/runtime_installer.py:123
 msgid "Choose Installation Method"
-msgstr ""
+msgstr "Choisir méthode d’installation"
 
 #: src/ui/widgets/runtime_installer.py:124
 #, python-brace-format
 msgid "How would you like to install {name}?"
-msgstr ""
+msgstr "Comment souhaitez-vous installer {name} ?"
 
 #: src/ui/widgets/runtime_installer.py:132
 msgid "Compile from Source"
-msgstr ""
+msgstr "Compiler à partir de la source"
 
 #: src/ui/widgets/runtime_installer.py:134
 msgid ""
 "Optimized for your hardware. Requires build tools and may take several "
 "minutes."
 msgstr ""
+"Optimisé pour votre matériel. Nécessite des outils de build et peut prendre "
+"plusieurs minutes."
 
 #: src/ui/widgets/runtime_installer.py:136
 msgid "Compile"
-msgstr ""
+msgstr "Compiler"
 
 #: src/ui/widgets/runtime_installer.py:140
 msgid "Download Pre-built"
@@ -10943,15 +10974,15 @@ msgstr ""
 
 #: src/ui/widgets/runtime_installer.py:141
 msgid "Install a ready-to-use binary for your hardware."
-msgstr ""
+msgstr "Installez un binaire prêt à l’emploi pour votre matériel."
 
 #: src/ui/widgets/runtime_installer.py:160
 msgid "Select Hardware"
-msgstr ""
+msgstr "Sélection matériel"
 
 #: src/ui/widgets/runtime_installer.py:161
 msgid "Choose your acceleration backend"
-msgstr ""
+msgstr "Choisir votre backend d’accélération"
 
 #: src/ui/widgets/runtime_installer.py:168
 #, python-brace-format
@@ -10962,7 +10993,7 @@ msgstr ""
 
 #: src/ui/widgets/runtime_installer.py:205
 msgid "Version"
-msgstr ""
+msgstr "Version"
 
 #: src/ui/widgets/runtime_installer.py:211
 msgid "Tag, branch or commit"
@@ -10978,13 +11009,13 @@ msgstr ""
 
 #: src/ui/widgets/runtime_installer.py:227 src/utility/runtime_installer.py:171
 msgid "Please run the Flatpak override command first"
-msgstr ""
+msgstr "Veuillez exécuter d’abord la commande d'outrepassement Flatpak."
 
 #: src/ui/widgets/runtime_installer.py:229
 #: src/ui/widgets/runtime_installer.py:296
 #: src/ui/widgets/runtime_installer.py:379
 msgid "Back"
-msgstr ""
+msgstr "Retour"
 
 #: src/ui/widgets/runtime_installer.py:257
 msgid "Custom..."
@@ -10992,36 +11023,36 @@ msgstr "Personnalisé…"
 
 #: src/ui/widgets/runtime_installer.py:281
 msgid "Select Pre-built Binary"
-msgstr ""
+msgstr "Sélectionner un binaire pré-construit"
 
 #: src/ui/widgets/runtime_installer.py:282
 msgid "Choose the binary that matches your hardware"
-msgstr ""
+msgstr "Choisissez le binaire qui correspond à votre matériel"
 
 #: src/ui/widgets/runtime_installer.py:293
 msgid "Download & Install"
-msgstr ""
+msgstr "Télécharger et installer"
 
 #: src/ui/widgets/runtime_installer.py:313
 msgid "No compatible pre-built binaries found for your architecture."
-msgstr ""
+msgstr "Aucun binaire pré-construit compatible trouvé pour votre architecture."
 
 #: src/ui/widgets/runtime_installer.py:317
 #, python-brace-format
 msgid "Failed to fetch releases: {error}"
-msgstr ""
+msgstr "Échec de la récupération des publications : {error}"
 
 #: src/ui/widgets/runtime_installer.py:343
 msgid "Best Match"
-msgstr ""
+msgstr "Meilleure correspondance"
 
 #: src/ui/widgets/runtime_installer.py:345
 msgid "Recommended"
-msgstr ""
+msgstr "Recommandé(e)"
 
 #: src/ui/widgets/runtime_installer.py:387
 msgid "Installation finished successfully"
-msgstr ""
+msgstr "Installation terminée avec succès"
 
 #: src/ui/widgets/scheduled_task.py:50
 msgid "Scheduled"
@@ -11402,15 +11433,15 @@ msgstr ""
 
 #: src/utility/dependencies.py:278
 msgid "Installation"
-msgstr ""
+msgstr "Installation"
 
 #: src/utility/dependencies.py:279
 msgid "Pre-built binary"
-msgstr ""
+msgstr "Binaire pré-construit"
 
 #: src/utility/dependencies.py:279
 msgid "Compiled from source"
-msgstr ""
+msgstr "Compiler depuis source"
 
 #: src/utility/dependencies.py:283
 msgid "Backend"
@@ -11426,29 +11457,30 @@ msgstr ""
 
 #: src/utility/dependencies.py:292
 msgid "Downloaded models stored inside it are kept."
-msgstr ""
+msgstr "Les modèles téléchargés et stockés à l’intérieur sont conservés."
 
 #: src/utility/dependencies.py:366
 #, python-brace-format
 msgid "No pre-built {name} release is available for the installed backend"
 msgstr ""
+"Aucune version prédéfinie de {name} n’est disponible pour le backend installé"
 
 #: src/utility/dependencies.py:376
 #, python-brace-format
 msgid "Building {name}"
-msgstr ""
+msgstr "Construction de {name}"
 
 #: src/utility/dependencies.py:482 src/utility/dependency_manager.py:592
 msgid "Speech to Text"
-msgstr ""
+msgstr "Parole vers texte"
 
 #: src/utility/dependencies.py:485 src/utility/dependency_manager.py:595
 msgid "Document Sources"
-msgstr ""
+msgstr "Sources de documents"
 
 #: src/utility/dependencies.py:487 src/utility/dependency_manager.py:597
 msgid "Image Generation"
-msgstr ""
+msgstr "Génération d'image"
 
 #: src/utility/dependency_manager.py:512 src/utility/pip.py:201
 msgid "Waiting to install"
@@ -11456,12 +11488,12 @@ msgstr "En attente de l’installation"
 
 #: src/utility/dependency_manager.py:517
 msgid "pip could not install the package"
-msgstr ""
+msgstr "Pip n’a pas pu installer le paquet"
 
 #: src/utility/dependency_manager.py:530
 #, python-brace-format
 msgid "Update {count} packages"
-msgstr ""
+msgstr "Mettre à jour {count} paquets"
 
 #: src/utility/download_manager.py:388
 msgid "Cancelling…"
@@ -11660,21 +11692,21 @@ msgstr "Résolution des dépendances"
 
 #: src/utility/runtime_installer.py:138 src/utility/runtime_installer.py:388
 msgid "An installation is already running"
-msgstr ""
+msgstr "Une installation est déjà en cours"
 
 #: src/utility/runtime_installer.py:154
 #, python-brace-format
 msgid "Command failed: {command}"
-msgstr ""
+msgstr "Échec de la commande : {command}"
 
 #: src/utility/runtime_installer.py:189
 #, python-brace-format
 msgid "Cloning {name} repository..."
-msgstr ""
+msgstr "Clonage du dépôt de {name} ..."
 
 #: src/utility/runtime_installer.py:199
 msgid "Initializing submodules..."
-msgstr ""
+msgstr "Initialisation sous-modules ..."
 
 #: src/utility/runtime_installer.py:206
 msgid "Configuring CMake build..."
@@ -11695,7 +11727,7 @@ msgstr "Téléchargement de l’environnement d’exécution"
 
 #: src/utility/runtime_installer.py:314
 msgid "Download complete. Extracting..."
-msgstr ""
+msgstr "Téléchargement terminé. Extraction ..."
 
 #: src/utility/runtime_installer.py:315
 msgid "Installing runtime"
@@ -11703,20 +11735,20 @@ msgstr "Installation de l’environnement d’exécution"
 
 #: src/utility/runtime_installer.py:337
 msgid "Installation completed successfully!"
-msgstr ""
+msgstr "Installation terminée avec succès !"
 
 #: src/utility/runtime_installer.py:415
 #, python-brace-format
 msgid "Required binaries not found: {binaries}"
-msgstr ""
+msgstr "Binaires requis introuvables : {binaries}"
 
 #: src/utility/runtime_installer.py:455
 msgid "Invalid path in runtime archive"
-msgstr ""
+msgstr "Chemin invalide dans le binaire d’exécution"
 
 #: src/utility/runtime_installer.py:479
 msgid "No runtime binary found in the archive"
-msgstr ""
+msgstr "Aucun binaire d’exécution trouvé dans l’archive"
 
 #: src/utility/screenshot.py:75 src/utility/screenshot.py:80
 msgid "Screenshot cancelled."
