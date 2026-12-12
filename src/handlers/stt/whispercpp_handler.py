@@ -8,11 +8,15 @@ from .stt import STTHandler
 from ...handlers import ErrorSeverity, ExtraSettings
 from ...ui.model_library import ModelLibraryWindow, LibraryModel, get_local_backend_label
 from ...utility.model_icons import get_model_icon
+from ...utility.live_transcription import resample_pcm
+import asyncio
+import io
 import os
 import subprocess
 import time
 import json
 import socket
+import wave
 from gi.repository import GLib
 
 WHISPER_MODELS = [
@@ -101,6 +105,7 @@ DEFAULT_WHISPER_CPP_VERSION = WHISPER_CPP.versions[0]
 class WhisperCPPHandler(STTHandler):
     key = "whispercpp"
     runtime_project = WHISPER_CPP
+    live_transcription_timeout = 300
 
     def __init__(self, settings, path):
         super().__init__(settings, path)
@@ -117,6 +122,9 @@ class WhisperCPPHandler(STTHandler):
 
     @staticmethod
     def requires_sandbox_escape() -> bool:
+        return True
+
+    def supports_live_transcription(self) -> bool:
         return True
 
     def is_gpu_installed(self) -> bool:
@@ -150,6 +158,8 @@ class WhisperCPPHandler(STTHandler):
                 ExtraSettings.MultilineEntrySetting("prompt", _("Prompt for the recognition"), _("Prompt to use for the recognition"), "")
             ])
         ]
+
+        settings.extend(super().get_extra_settings())
 
         if self.is_installed():
             installed_ver = self.get_setting("installed_version", False, None)
@@ -283,7 +293,7 @@ class WhisperCPPHandler(STTHandler):
             s.bind(("127.0.0.1", 0))
             return s.getsockname()[1]
 
-    def _start_process(self):
+    def _start_process(self, force_server=False):
         """Start the persistent whisper-server process with model loaded"""
         model_name = self.get_setting("model")
 
@@ -307,7 +317,7 @@ class WhisperCPPHandler(STTHandler):
         use_gpu = self.get_setting("gpu_acceleration", False, False)
         use_system_server = is_flatpak() and self.get_setting("use_system_server", False, False)
 
-        if os.path.exists(server_path) and (use_gpu or use_system_server):
+        if os.path.exists(server_path) and (use_gpu or use_system_server or force_server):
             uses_built_binary = not use_system_server
             # The built GPU binary is linked against host CUDA (libcudart.so, ...)
             # and sibling libggml*.so shipped next to it in build/bin. Inside the
@@ -400,44 +410,9 @@ class WhisperCPPHandler(STTHandler):
         import urllib.error
 
         try:
-            boundary = '----WebKitFormBoundary7MA4YWxkTrZu0gW'
-
             with open(path, 'rb') as f:
                 audio_data = f.read()
-
-            filename = os.path.basename(path)
-
-            body = []
-            body.append(f'--{boundary}'.encode())
-            body.append(f'Content-Disposition: form-data; name="file"; filename="{filename}"'.encode())
-            body.append(b'Content-Type: audio/wav')
-            body.append(b'')
-            body.append(audio_data)
-            body.append(f'--{boundary}--'.encode())
-
-            body = b'\r\n'.join(body)
-
-            url = f"http://127.0.0.1:{self._server_port}/inference"
-            headers = {
-                'Content-Type': f'multipart/form-data; boundary={boundary}',
-                'Content-Length': str(len(body))
-            }
-
-            req = urllib.request.Request(url, data=body, headers=headers, method='POST')
-
-            with urllib.request.urlopen(req, timeout=300) as response:
-                response_data = response.read().decode('utf-8')
-                print(f"Server response: {response_data}")
-                result = json.loads(response_data)
-
-                text = result.get('text', '')
-                if not text:
-                    text = result.get('transcription', '')
-                if not text:
-                    text = result.get('result', '')
-                text = text.strip()
-                print(f"Whisper output: {text}")
-                return text
+            return self._transcribe_server_audio(audio_data, os.path.basename(path))
         except urllib.error.HTTPError as e:
             error_body = e.read().decode('utf-8') if e.read() else ""
             print(f"HTTP Error {e.code}: {error_body}")
@@ -449,6 +424,90 @@ class WhisperCPPHandler(STTHandler):
             self.throw("Error recognizing file with server: " + str(e), ErrorSeverity.ERROR)
             self._stop_process()
             return ""
+
+    def _transcribe_server_audio(self, audio_data, filename="audio.wav"):
+        """Send a WAV payload to the already running whisper-server."""
+        import urllib.request
+
+        boundary = '----WebKitFormBoundary7MA4YWxkTrZu0gW'
+        body = b'\r\n'.join([
+            f'--{boundary}'.encode(),
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"'.encode(),
+            b'Content-Type: audio/wav',
+            b'',
+            audio_data,
+            f'--{boundary}--'.encode(),
+        ])
+        url = f"http://127.0.0.1:{self._server_port}/inference"
+        headers = {
+            'Content-Type': f'multipart/form-data; boundary={boundary}',
+            'Content-Length': str(len(body)),
+        }
+        req = urllib.request.Request(url, data=body, headers=headers, method='POST')
+        with urllib.request.urlopen(req, timeout=300) as response:
+            result = json.loads(response.read().decode('utf-8'))
+
+        text = result.get('text', '') or result.get('transcription', '') or result.get('result', '')
+        return text.strip()
+
+    def _transcribe_live_snapshot(self, pcm):
+        """Recognize one accumulated 16 kHz mono PCM snapshot."""
+        if not self._use_server or not self._server.is_running:
+            raise RuntimeError("whisper-server is not running")
+
+        wav_data = io.BytesIO()
+        with wave.open(wav_data, "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(16000)
+            wav_file.writeframes(pcm)
+        return self._transcribe_server_audio(wav_data.getvalue())
+
+    async def transcribe_stream(self, chunks, sample_rate, on_partial):
+        """Transcribe growing audio snapshots with a persistent whisper-server."""
+        self._start_process(force_server=True)
+        if not self._use_server or not self._server.is_running:
+            raise RuntimeError("Unable to start whisper-server for live transcription")
+
+        pcm = bytearray()
+        snapshot_size = 16000 * 2 * 3  # Three seconds of mono PCM16 audio.
+        last_submitted = 0
+        inference = None
+        inference_size = 0
+        latest_text = ""
+
+        async for data in resample_pcm(chunks, sample_rate, 16000):
+            pcm.extend(data)
+            if len(pcm) - last_submitted >= snapshot_size and (inference is None or inference.done()):
+                if inference is not None:
+                    text = await inference
+                    latest_text = text
+                    if text:
+                        on_partial(text)
+                inference_size = len(pcm)
+                snapshot = bytes(pcm)
+                inference = asyncio.create_task(
+                    asyncio.to_thread(self._transcribe_live_snapshot, snapshot)
+                )
+                last_submitted = inference_size
+
+        if inference is not None:
+            text = await inference
+            latest_text = text
+            if text:
+                on_partial(text)
+
+        # Always recognize the complete recording once so the final result can
+        # revise words that were ambiguous in earlier snapshots.
+        if not pcm:
+            return latest_text
+        if inference_size != len(pcm):
+            latest_text = await asyncio.to_thread(
+                self._transcribe_live_snapshot, bytes(pcm)
+            )
+            if latest_text:
+                on_partial(latest_text)
+        return latest_text
 
     def _recognize_with_cli(self, path):
         """Recognize using whisper-cli subprocess"""

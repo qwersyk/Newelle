@@ -42,7 +42,7 @@ class AudioInputManager:
     def get_state(self, path):
         return self._turns.get(path)
 
-    def prepare_audio_input(self, audio_path, is_current=None):
+    def prepare_audio_input(self, audio_path, is_current=None, live_transcription=None):
         """Preserve a capture before its caller removes/reuses the temporary WAV."""
         with wave.open(audio_path, "rb") as recording:
             if not recording.getnframes():
@@ -54,9 +54,14 @@ class AudioInputManager:
         settings = self._request_settings()
         timing = (settings.get_string("audio-transcription-timing")
                   if settings.get_boolean("audio-transcribe") else "off")
+        if live_transcription is not None and timing == "off":
+            live_transcription.cancel()
+            live_transcription = None
         self._turns[path] = {
             "path": path, "timing": timing, "status": "pending" if timing != "off" else "off",
-            "stt": self._request_handlers().stt, "is_current": is_current or (lambda: True),
+            "stt": live_transcription.stt if live_transcription is not None else self._request_handlers().stt,
+            "is_current": is_current or (lambda: True),
+            "live_transcription": live_transcription,
             "started": False, "done": threading.Event(),
         }
         return f"```audio\n{path}\n```\n"
@@ -156,7 +161,9 @@ class AudioInputManager:
                     if state and state["status"] == "complete":
                         caption = state["transcript"]
                     else:
-                        caption = self._recognize_audio(path, {"stt": self._request_handlers().stt})
+                        caption = self._recognize_audio(
+                            path, state or {"stt": self._request_handlers().stt}, is_current
+                        )
                 except Exception as exc:
                     message.setdefault("Audio", {})["status"] = "failed"
                     self.controller.save_chats()
@@ -211,11 +218,17 @@ class AudioInputManager:
                          and (caption := extract_audio(entry.get("Message", ""))[1].strip())), "")
         return current_message
 
-    def _recognize_audio(self, path, state):
+    def _recognize_audio(self, path, state, is_current=None):
         stt = state["stt"]
         if stt is None or not stt.is_installed():
             raise ValueError(_("Speech recognition unavailable"))
-        transcript = stt.recognize_file(path)
+        is_current = is_current or state.get("is_current", lambda: True)
+        live = state.pop("live_transcription", None)
+        transcript = live.result(is_current) if live is not None else None
+        if not is_current():
+            raise ValueError(_("Audio request cancelled"))
+        if not transcript:
+            transcript = stt.recognize_file(path)
         if not transcript or not transcript.strip():
             raise ValueError(_("No speech was recognized"))
         return transcript.strip()

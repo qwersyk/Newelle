@@ -640,6 +640,7 @@ class MyApp(Adw.Application):
             return True
     
     def _close_main_window(self, window):
+        window.cancel_recording()
         window.save_workspace_tabs()
         window.remember_workspace_drafts()
         for view in (window.chat_tabs, *window._workspace_views.values()):

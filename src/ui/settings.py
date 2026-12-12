@@ -305,6 +305,14 @@ class Settings(Adw.Window):
                            Gio.SettingsBindFlags.DEFAULT)
         self.wakeword_row.add_row(stop_tts_row)
 
+        feedback_sound_row = Adw.SwitchRow(
+            title=_("Listening Sound"),
+            subtitle=_("Play a sound when only the wakeword is said and Newelle waits for the request"),
+        )
+        self.settings.bind("wakeword-feedback-sound", feedback_sound_row, "active",
+                           Gio.SettingsBindFlags.DEFAULT)
+        self.wakeword_row.add_row(feedback_sound_row)
+
         # Wakeword mode toggle group
         mode_row = Adw.ActionRow(title=_('Detection Method'), subtitle=_("Choose wakeword detection method"))
         mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)

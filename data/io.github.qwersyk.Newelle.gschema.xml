@@ -328,6 +328,9 @@
         <key name="wakeword-stop-words" type="s">
             <default>"stop, cancel, quiet"</default>
         </key>
+        <key name="wakeword-feedback-sound" type="b">
+            <default>true</default>
+        </key>
         <key name="wakeword-mode" type="s">
             <default>"secondary-stt"</default>
         </key>

@@ -3,6 +3,7 @@ import os
 from .stt import STTHandler
 from ...utility.pip import install_module, find_module
 from ...handlers import ErrorSeverity, ExtraSettings
+from ...utility.live_transcription import resample_pcm, transcribe_websocket
 
 
 SUPPORTED_MODELS = ("voxtral-mini-latest", "voxtral-mini-2507")
@@ -39,9 +40,16 @@ class MistralSTTHandler(STTHandler):
 
     key = "mistral_sr"
 
+    @staticmethod
+    def get_extra_requirements() -> list:
+        return ["mistralai", "websockets"]
+
+    def supports_live_transcription(self) -> bool:
+        return True
+
     def get_extra_settings(self) -> list:
         models = tuple((m, m) for m in SUPPORTED_MODELS)
-        return [
+        return super().get_extra_settings() + [
             ExtraSettings.EntrySetting(
                 "api", _("API Key"),
                 _("Mistral API key, get one at console.mistral.ai"),
@@ -66,12 +74,42 @@ class MistralSTTHandler(STTHandler):
 
     def install(self):
         install_module("mistralai", self.pip_path)
+        install_module("websockets", self.pip_path)
         if not self.is_installed():
             self.throw("Mistral SDK installation failed", ErrorSeverity.ERROR)
         self._is_installed_cache = None
 
     def is_installed(self) -> bool:
-        return find_module("mistralai") is not None
+        return all(find_module(module) is not None for module in self.get_extra_requirements())
+
+    async def transcribe_stream(self, chunks, sample_rate, on_partial):
+        model = "voxtral-mini-transcribe-realtime-3"
+        session = {
+            "audio_format": {"encoding": "pcm_s16le", "sample_rate": 16000},
+            "target_streaming_delay_ms": 240,
+        }
+        language = self.get_setting("language")
+        if language:
+            session["language"] = language
+        transcript = []
+
+        async def receive_transcript(events):
+            async for event in events:
+                event_type = event.get("type")
+                if event_type == "transcription.text.delta":
+                    transcript.append(event.get("text", ""))
+                    on_partial("".join(transcript))
+                elif event_type == "transcription.done":
+                    return event.get("text", "")
+            raise ConnectionError("Mistral transcription was not completed")
+
+        return await transcribe_websocket(
+            f"wss://api.mistral.ai/v1/audio/transcriptions/realtime?model={model}",
+            self.get_setting("api"), session, resample_pcm(chunks, sample_rate, 16000), receive_transcript,
+            append_event="input_audio.append",
+            end_event={"type": "input_audio.end"},
+            wait_for_created=True,
+        )
 
     def recognize_file(self, path) -> str | None:
         try:

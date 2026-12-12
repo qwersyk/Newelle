@@ -3956,6 +3956,7 @@ class NewelleSettings:
         self.wakeword_voice_pill = settings.get_string("wakeword-voice-pill")
         self.wakeword_stop_tts = settings.get_boolean("wakeword-stop-tts")
         self.wakeword_stop_words = settings.get_string("wakeword-stop-words")
+        self.wakeword_feedback_sound = settings.get_boolean("wakeword-feedback-sound")
         self.wakeword_mode = settings.get_string("wakeword-mode")
         self.wakeword_engine = settings.get_string("wakeword-engine")
         self.wakeword_engine_settings = settings.get_string("wakeword-engine-settings")
@@ -4116,6 +4117,7 @@ class NewelleSettings:
             self.wakeword_voice_pill != new_settings.wakeword_voice_pill or
             self.wakeword_stop_tts != new_settings.wakeword_stop_tts or
             self.wakeword_stop_words != new_settings.wakeword_stop_words or
+            self.wakeword_feedback_sound != new_settings.wakeword_feedback_sound or
             self.wakeword != new_settings.wakeword or
             self.wakeword_mode != new_settings.wakeword_mode or
             self.wakeword_engine != new_settings.wakeword_engine or

@@ -8,11 +8,12 @@ import threading
 
 class AudioRecorder:
     """Record audio with optional auto-stop on silence detection."""
-    def __init__(self, auto_stop: bool = False, stop_function: Callable = lambda *_args: (), silence_threshold_percent: float = 0.01, silence_duration: int = 2):
+    def __init__(self, auto_stop: bool = False, stop_function: Callable = lambda *_args: (), silence_threshold_percent: float = 0.01, silence_duration: int = 2, on_audio_chunk: Callable | None = None):
         self.recording = False
         self.frames = []
         self.auto_stop = auto_stop
         self.stop_function = stop_function
+        self.on_audio_chunk = on_audio_chunk
         self.silence_threshold_percent = silence_threshold_percent
         self.silence_duration = silence_duration
         self.sample_format = pyaudio.paInt16
@@ -65,6 +66,11 @@ class AudioRecorder:
             while not self._stop_event.is_set():
                 data = stream.read(self.chunk_size, exception_on_overflow=False)
                 self.frames.append(data)
+                if self.on_audio_chunk is not None:
+                    try:
+                        self.on_audio_chunk(data)
+                    except Exception:
+                        pass
                 if self.auto_stop:
                     rms = self._calculate_rms(data)
                     if rms < silence_threshold:

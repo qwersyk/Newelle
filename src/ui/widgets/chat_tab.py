@@ -16,7 +16,7 @@ import subprocess
 import base64
 import os
 
-from gi.repository import Gtk, Adw, Gio, Gdk, GObject, GLib, GdkPixbuf
+from gi.repository import Gtk, Adw, Gio, Gdk, GObject, GLib, GdkPixbuf, Pango
 
 from .chat_history import ChatHistory
 from .multiline import MultilineEntry
@@ -188,6 +188,86 @@ class ChatTab(Gtk.Box):
             }
         """)
         self.input_box.set_valign(Gtk.Align.CENTER)
+
+        self.wakeword_feedback_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=7,
+            visible=False,
+        )
+        self.wakeword_feedback_box.add_css_class("wakeword-feedback")
+        apply_css_to_widget(self.wakeword_feedback_box, """
+            .wakeword-feedback {
+                background-color: alpha(@success_bg_color, 0.13);
+                border-radius: 8px;
+                padding: 6px 9px;
+            }
+            .wakeword-feedback image,
+            .wakeword-feedback label {
+                color: @success_color;
+            }
+            .wakeword-feedback label {
+                font-size: 0.88em;
+                font-weight: 600;
+            }
+        """)
+        self.wakeword_feedback_box.append(
+            Gtk.Image(icon_name="audio-input-microphone-symbolic")
+        )
+        self.wakeword_feedback_label = Gtk.Label(label=_("Wakeword detected"), xalign=0)
+        self.wakeword_feedback_box.append(self.wakeword_feedback_label)
+        self.input_box.append(self.wakeword_feedback_box)
+        self._wakeword_feedback_source_id = None
+        self._wakeword_awaiting_request = False
+
+        self.live_transcript_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=5,
+            hexpand=True,
+            halign=Gtk.Align.FILL,
+            visible=False,
+        )
+        self.live_transcript_box.add_css_class("live-transcript-preview")
+        apply_css_to_widget(self.live_transcript_box, """
+            .live-transcript-preview {
+                background-color: alpha(@accent_bg_color, 0.08);
+                border-left: 3px solid @accent_color;
+                border-radius: 8px;
+                padding: 7px 10px;
+            }
+            .live-transcript-heading {
+                color: @accent_color;
+                font-size: 0.82em;
+                font-weight: 700;
+            }
+            .live-transcript-heading image {
+                color: @accent_color;
+            }
+            .live-transcript-copy {
+                color: @theme_fg_color;
+            }
+        """)
+        transcript_heading = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=6,
+        )
+        transcript_heading.add_css_class("live-transcript-heading")
+        transcript_heading.append(Gtk.Image(icon_name="audio-input-microphone-symbolic"))
+        transcript_heading.append(Gtk.Label(label=_("Live transcript")))
+        self.live_transcript_box.append(transcript_heading)
+        self.live_transcript = Gtk.Label(
+            xalign=0,
+            valign=Gtk.Align.START,
+            hexpand=True,
+            halign=Gtk.Align.FILL,
+            wrap=True,
+            wrap_mode=Pango.WrapMode.WORD_CHAR,
+            lines=3,
+            ellipsize=Pango.EllipsizeMode.END,
+            selectable=True,
+            css_classes=["live-transcript-copy"],
+        )
+        self.live_transcript_box.append(self.live_transcript)
+        self.input_box.append(self.live_transcript_box)
 
         # --- Text entry ---
         self.input_panel = MultilineEntry(not self.controller.newelle_settings.send_on_enter)
@@ -2188,6 +2268,46 @@ class ChatTab(Gtk.Box):
         self._update_steer_sensitivity()
         
     # Recording
+    def show_live_transcript(self, text):
+        self.live_transcript.set_label(text)
+        self.live_transcript.set_tooltip_text(text or None)
+        self.live_transcript_box.set_visible(bool(text))
+
+    def show_wakeword_detected(self):
+        """Show a durable in-chat acknowledgement that Newelle was called."""
+        if self._wakeword_awaiting_request:
+            return GLib.SOURCE_REMOVE
+        if self._wakeword_feedback_source_id is not None:
+            GLib.source_remove(self._wakeword_feedback_source_id)
+        self.wakeword_feedback_label.set_label(_("Wakeword detected"))
+        self.wakeword_feedback_box.set_visible(True)
+        self._wakeword_feedback_source_id = GLib.timeout_add_seconds(
+            4, self._hide_wakeword_detected
+        )
+        return GLib.SOURCE_REMOVE
+
+    def show_wakeword_listening(self, active):
+        """Keep the acknowledgement visible while the request is awaited."""
+        self._wakeword_awaiting_request = active
+        if self._wakeword_feedback_source_id is not None:
+            GLib.source_remove(self._wakeword_feedback_source_id)
+            self._wakeword_feedback_source_id = None
+        if active:
+            self.wakeword_feedback_label.set_label(_("Listening… say your request"))
+        self.wakeword_feedback_box.set_visible(active)
+        return GLib.SOURCE_REMOVE
+
+    def _hide_wakeword_detected(self):
+        self._wakeword_feedback_source_id = None
+        self.wakeword_feedback_box.set_visible(False)
+        return GLib.SOURCE_REMOVE
+
+    def submit_voice_transcript(self, transcript):
+        """Submit a recognized recording while retaining any typed draft."""
+        draft = "" if self.input_panel.placeholding else self.input_panel.get_text()
+        self.input_panel.set_text("\n".join(part for part in (draft, transcript) if part))
+        return self.on_entry_activate(self.input_panel)
+
     def start_recording(self, button):
         """Start voice recording."""
         try:
