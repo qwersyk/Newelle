@@ -35,6 +35,8 @@ signal.signal(signal.SIGINT, signal.SIG_DFL)
 locale.bindtextdomain('newelle', localedir)
 locale.textdomain('newelle')
 gettext.install('newelle', localedir)
+gettext.bindtextdomain('newelle', localedir)
+gettext.textdomain('newelle')
 
 def parse_args():
     parser = argparse.ArgumentParser(prog='newelle', add_help=False)
