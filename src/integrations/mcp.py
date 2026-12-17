@@ -1,9 +1,11 @@
 import asyncio
 import json
 import os
+import re
 import threading
 import time
 from contextlib import ExitStack
+from urllib.parse import urlparse
 
 from gi.repository import GLib
 
@@ -12,15 +14,22 @@ from ..tools import Tool, ToolResult
 from ..utility.system import is_flatpak, can_escape_sandbox
 
 
-class _CachedTool:
-    """Lightweight stand-in for an MCP SDK tool object loaded from the cache."""
+class _ServerTool:
+    """One tool offered by a configured MCP server.
 
-    __slots__ = ("name", "description", "inputSchema")
+    The SDK tool objects are replaced by these records (cached ones are
+    restored as the same kind of record) so that every tool remembers the
+    server it comes from: two servers can offer tools with the same name and
+    a lookup by name alone cannot tell them apart.
+    """
 
-    def __init__(self, name: str, description: str, input_schema: dict):
+    __slots__ = ("name", "description", "inputSchema", "server_info")
+
+    def __init__(self, name: str, description: str, input_schema: dict, server_info: dict | None = None):
         self.name = name
         self.description = description
         self.inputSchema = input_schema
+        self.server_info = server_info
 
 
 class _StdioSession:
@@ -232,7 +241,7 @@ class MCPIntegration(NewelleExtension):
             if not entry or "tools" not in entry:
                 continue
             for td in entry["tools"]:
-                stub = _CachedTool(td["name"], td.get("description", ""), td.get("inputSchema", {}))
+                stub = _ServerTool(td["name"], td.get("description", ""), td.get("inputSchema", {}), server_info)
                 self.tools.append(stub)
                 self.tools_dict[stub.name] = server_info
             loaded_any = True
@@ -244,7 +253,7 @@ class MCPIntegration(NewelleExtension):
         cache: dict = {}
         # Group tools by server identifier
         for tool in self.tools:
-            server_info = self.tools_dict.get(tool.name, {})
+            server_info = self._tool_server(tool)
             identifier = self._get_server_identifier(server_info)
             if identifier not in cache:
                 cache[identifier] = {"tools": [], "cached_at": time.time()}
@@ -265,13 +274,51 @@ class MCPIntegration(NewelleExtension):
         """Re-fetch tools from all servers and update the cache."""
         old_tools = self.tools
         old_dict = self.tools_dict
-        self.tools = []
-        self.tools_dict = {}
         self.async_get_tools()
         if not self.tools:
             # Restore from previous state if refresh fails entirely
             self.tools = old_tools
             self.tools_dict = old_dict
+
+    def _tool_server(self, tool) -> dict:
+        """Return the server a tool record comes from."""
+        return getattr(tool, "server_info", None) or self.tools_dict.get(tool.name, {})
+
+    def _set_server_tools(self, server_info, tools):
+        """Make *tools* the tools offered by *server_info*, replacing its old ones.
+
+        The tools of the other servers are left alone, so calling this again
+        never duplicates tools.
+        """
+        identifier = self._get_server_identifier(server_info)
+        records = [
+            _ServerTool(tool.name, tool.description, tool.inputSchema, server_info)
+            for tool in tools
+        ]
+        tools_dict = {
+            name: info for name, info in self.tools_dict.items()
+            if self._get_server_identifier(info) != identifier
+        }
+        tools_dict.update({record.name: server_info for record in records})
+        self.tools = [
+            tool for tool in self.tools
+            if self._get_server_identifier(self._tool_server(tool)) != identifier
+        ] + records
+        self.tools_dict = tools_dict
+
+    @staticmethod
+    def _server_slug(server_info: dict) -> str:
+        """Return the identifier of a server, used to qualify the names of its
+        tools that clash with another tool."""
+        source = server_info.get("title")
+        if not source:
+            if server_info.get("type") == "stdio":
+                source = os.path.basename(server_info.get("command") or "")
+            else:
+                # Without the top level domain, so "mcp.notion.com" reads "mcp.notion"
+                host = urlparse(server_info.get("url", "")).hostname or ""
+                source = host.rsplit(".", 1)[0]
+        return re.sub(r"[^A-Za-z0-9]+", "_", str(source)).strip("_").lower()[:24] or "mcp"
 
     def add_mcp_server(self, url=None, title=None, bearer_token=None, client_id=None, custom_headers=None,
                        server_type="http", command=None, args=None, env=None, oauth_mode=False):
@@ -327,9 +374,7 @@ class MCPIntegration(NewelleExtension):
             if self._stdio_closed:
                 return False
             self.mcp_servers.append(server_info)
-        self.tools.extend(tools)
-        for tool in tools:
-            self.tools_dict[tool.name] = server_info
+        self._set_server_tools(server_info, tools)
         self.ui_controller.require_tool_update()
         self._save_cache()
         return True
@@ -373,6 +418,11 @@ class MCPIntegration(NewelleExtension):
         t.start()
 
     def async_get_tools(self) -> list:
+        """Fetch the tools of every configured server.
+
+        The tools of each server replace the ones known for it, so calling
+        this again never duplicates tools.
+        """
         for server in self.mcp_servers:
             server_info = self._get_server_info(server)
             identifier = self._get_server_identifier(server_info)
@@ -391,18 +441,17 @@ class MCPIntegration(NewelleExtension):
                         client_id=server_info.get("client_id")
                     )
                 print(tools)
-                self.tools.extend(tools)
-                for tool in tools:
-                    self.tools_dict[tool.name] = server_info
             except Exception as e:
                 print(f"Error fetching tools from {identifier}: {e}")
+                tools = []
+            self._set_server_tools(server_info, tools)
         self._save_cache()
         if hasattr(self, "ui_controller"):
             self.ui_controller.require_tool_update()
         return self.tools
 
-    def execute_tool(self, name) -> str:
-        return lambda **arguments : self.execute_tool_name(name, **arguments)
+    def execute_tool(self, name, server_info=None) -> str:
+        return lambda **arguments : self.execute_tool_name(name, server_info, **arguments)
 
     @staticmethod
     def _image_context_message(data, mime_type) -> str | None:
@@ -470,11 +519,16 @@ class MCPIntegration(NewelleExtension):
                 output = "Tool executed successfully."
         return output, context_messages
 
-    def execute_tool_name(self, tool_name: str, **arguments) -> str:
+    def execute_tool_name(self, tool_name: str, server_info=None, /, **arguments) -> str:
+        # The server is bound when the tool is registered: another server
+        # may offer a tool with the same name. Both parameters are
+        # positional-only so that tool arguments with the same names are
+        # forwarded to the server instead of colliding with them.
+        bound_server = server_info
         result = ToolResult()
         def get_answer():
             try:
-                server_info = self.tools_dict.get(tool_name, {})
+                server_info = bound_server or self.tools_dict.get(tool_name, {})
                 if not server_info:
                     result.set_output("Error: Tool server not found")
                     return
@@ -523,11 +577,12 @@ class MCPIntegration(NewelleExtension):
     def get_tools(self) -> list:
         tools = []
         for tool in self.tools:
-            server_info = self.tools_dict.get(tool.name, {})
+            server_info = self._tool_server(tool)
             tools_group = server_info.get("title") or server_info.get("url", "MCP")
             tools.append(Tool(
-                tool.name, tool.description, self.execute_tool(tool.name),
+                tool.name, tool.description, self.execute_tool(tool.name, server_info),
                 tool.inputSchema, tools_group=tools_group, default_lazy_load=True,
+                namespace=self._server_slug(server_info),
             ))
         if tools:
             tool_search = Tool(

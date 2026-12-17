@@ -3067,7 +3067,7 @@ class Settings(Adw.Window):
             return 0
         count = 0
         for tool in mcp_handler.tools:
-            info = mcp_handler.tools_dict.get(tool.name, {})
+            info = mcp_handler._tool_server(tool)
             if mcp_handler._get_server_identifier(info) == identifier:
                 count += 1
         return count
@@ -3083,16 +3083,7 @@ class Settings(Adw.Window):
                 GLib.idle_add(spinner.stop)
                 GLib.idle_add(btn.set_sensitive, True)
                 return
-            # Remove old tools for this server
-            mcp_handler.tools = [
-                t for t in mcp_handler.tools
-                if mcp_handler._get_server_identifier(mcp_handler.tools_dict.get(t.name, {})) != identifier
-            ]
-            mcp_handler.tools_dict = {
-                k: v for k, v in mcp_handler.tools_dict.items()
-                if mcp_handler._get_server_identifier(v) != identifier
-            }
-            # Re-fetch for the matching server
+            # Replace the tools of the matching server
             for server in mcp_handler.mcp_servers:
                 server_info = mcp_handler._get_server_info(server)
                 if mcp_handler._get_server_identifier(server_info) == identifier:
@@ -3109,11 +3100,10 @@ class Settings(Adw.Window):
                                 server_info=server_info,
                                 client_id=server_info.get("client_id")
                             )
-                        mcp_handler.tools.extend(tools)
-                        for tool in tools:
-                            mcp_handler.tools_dict[tool.name] = server_info
                     except Exception as e:
                         print(f"Refresh error for {identifier}: {e}")
+                        tools = []
+                    mcp_handler._set_server_tools(server_info, tools)
                     break
             mcp_handler._save_cache()
             if hasattr(mcp_handler, "ui_controller"):
@@ -3138,24 +3128,16 @@ class Settings(Adw.Window):
             if success:
                 mcp_handler = self.controller.get_mcp_integration()
                 if mcp_handler:
-                    mcp_handler.tools = [
-                        t for t in mcp_handler.tools
-                        if mcp_handler._get_server_identifier(mcp_handler.tools_dict.get(t.name, {})) != identifier
-                    ]
-                    mcp_handler.tools_dict = {
-                        k: v for k, v in mcp_handler.tools_dict.items()
-                        if mcp_handler._get_server_identifier(v) != identifier
-                    }
+                    # Replace the tools of the re-authenticated server
                     for server in mcp_handler.mcp_servers:
                         server_info = mcp_handler._get_server_info(server)
                         if mcp_handler._get_server_identifier(server_info) == identifier:
                             try:
                                 tools = mcp_handler.sync_get_tools(url, server_info=server_info)
-                                mcp_handler.tools.extend(tools)
-                                for tool in tools:
-                                    mcp_handler.tools_dict[tool.name] = server_info
                             except Exception as e:
                                 print(f"Re-auth refresh error: {e}")
+                                tools = []
+                            mcp_handler._set_server_tools(server_info, tools)
                             break
                     mcp_handler._save_cache()
                     if hasattr(mcp_handler, "ui_controller"):

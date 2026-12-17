@@ -1,6 +1,9 @@
 from typing import Any, Callable, Dict, List, Optional
+import copy
 import gettext
+import hashlib
 import inspect
+import re
 import threading
 import json
 from gi.repository import GLib
@@ -11,6 +14,10 @@ from .utility.util import parse_tool_console_message
 _ = gettext.gettext
 TOOL_SEARCH = "tool_search"
 CALL_TOOL = "call_tool"
+# Names owned by Newelle's tool discovery meta-tools, whatever a server exposes.
+RESERVED_TOOL_NAMES = frozenset((TOOL_SEARCH, CALL_TOOL))
+# Longest tool name accepted by the LLM providers Newelle supports.
+MAX_QUALIFIED_TOOL_NAME = 64
 
 
 class InteractionOption:
@@ -168,7 +175,7 @@ class Command:
         return func_to_call(**kwargs)
 
 class Tool:
-    def __init__(self, name: str, description: str, func: Callable, schema: Dict[str, Any] | Callable[[], Dict[str, Any]] = None, run_on_main_thread: bool = False, title: str = None, prompt_editable: bool = True, restore_func: Callable = None, default_on: bool = True, tools_group: str = None, icon_name: str = None, default_lazy_load: bool = False):
+    def __init__(self, name: str, description: str, func: Callable, schema: Dict[str, Any] | Callable[[], Dict[str, Any]] = None, run_on_main_thread: bool = False, title: str = None, prompt_editable: bool = True, restore_func: Callable = None, default_on: bool = True, tools_group: str = None, icon_name: str = None, default_lazy_load: bool = False, namespace: str | None = None):
         self.name = name
         self.description = description
         self.func = func
@@ -181,6 +188,11 @@ class Tool:
         self.tools_group = tools_group
         self.icon_name = icon_name
         self.default_lazy_load = default_lazy_load
+        # Namespace of a tool contributed by an external server (e.g. an MCP
+        # server). Such tools are guests in the registry: they never replace
+        # a native tool and, when their name is already taken, they are
+        # registered as "<namespace>__<name>".
+        self.namespace = namespace
 
     @property
     def schema(self) -> Dict[str, Any]:
@@ -249,9 +261,60 @@ class ToolRegistry:
     def __init__(self):
         self._tools: Dict[str, Tool] = {}
 
-    def register_tool(self, tool: Tool):
-        self._tools[tool.name] = tool
-    
+    def register_tool(self, tool: Tool) -> str:
+        """Register *tool* and return the name it is registered under.
+
+        Native tools (``namespace is None``) own their name: a later native
+        tool replaces an earlier one with the same name. Tools contributed by
+        an external server (``namespace`` set, e.g. MCP) are guests instead:
+        they never replace another tool. When their name is taken, or is
+        reserved for Newelle's own meta-tools, they are registered as
+        ``<namespace>__<name>`` so that both stay available. The outcome does
+        not depend on the registration order: a native tool registered later
+        takes its name back and the guest is renamed.
+        """
+        name = tool.name
+        holder = self._tools.get(name)
+        if tool.namespace is None:
+            if holder is not None and holder.namespace is not None:
+                del self._tools[name]
+                self._register_qualified(holder)
+            self._tools[name] = tool
+            return name
+        if holder is None and name not in RESERVED_TOOL_NAMES:
+            self._tools[name] = tool
+            return name
+        return self._register_qualified(tool)
+
+    def _register_qualified(self, tool: Tool) -> str:
+        """Store a guest tool under a unique ``<namespace>__<name>``."""
+        name = self._qualified_name(tool)
+        guest = copy.copy(tool)
+        guest.name = name
+        self._tools[name] = guest
+        print(
+            f"Tool '{tool.name}' from '{tool.namespace}' is registered as "
+            f"'{name}' because its name is already in use"
+        )
+        return name
+
+    def _qualified_name(self, tool: Tool) -> str:
+        prefix = re.sub(r"[^A-Za-z0-9]+", "_", tool.namespace or "").strip("_")[:24] or "mcp"
+        base = f"{prefix}__{tool.name}"
+        if len(base) > MAX_QUALIFIED_TOOL_NAME:
+            # Shorten the tool name and keep a digest, so long names sharing
+            # a prefix stay distinguishable.
+            digest = hashlib.sha1(tool.name.encode("utf-8")).hexdigest()[:6]
+            room = MAX_QUALIFIED_TOOL_NAME - len(prefix) - len("___") - len(digest)
+            base = f"{prefix}__{tool.name[:room]}_{digest}"
+        candidate = base
+        index = 2
+        while candidate in self._tools or candidate in RESERVED_TOOL_NAMES:
+            suffix = f"_{index}"
+            candidate = base[:MAX_QUALIFIED_TOOL_NAME - len(suffix)] + suffix
+            index += 1
+        return candidate
+
     def remove_tool(self, tool_name):
         del self._tools[tool_name]
 

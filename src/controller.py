@@ -1811,10 +1811,14 @@ class NewelleController(WorkspaceController):
         return loader.extensionsmap.get("mcp") if loader is not None else None
     
     def update_mcp_tools(self):
+        """Reload the tools offered by the configured MCP servers.
+
+        The registry is rebuilt when the servers answer; native tools are
+        never replaced by the reloaded ones.
+        """
         mcp_integration = self.get_mcp_integration()
         if mcp_integration is not None:
             mcp_integration.update_tools()
-            self.tools.update_tools(mcp_integration.get_tools())
     
     def get_commands(self):
         commands = [Command("cd", _("Change workspace folder"), self.cd_command,
@@ -1894,11 +1898,14 @@ class NewelleController(WorkspaceController):
         return visible[consumed - 1], cm.checkpoint.get("summary", "")
 
     def require_tool_update(self):
-        self.tools = ToolRegistry()
-        self.extensionloader.add_tools(self.tools)
-        self.integrationsloader.add_tools(self.tools)
+        # Build the new registry on the side: a request running meanwhile
+        # keeps seeing the complete previous one instead of a half-filled one.
+        tools = ToolRegistry()
+        self.extensionloader.add_tools(tools)
+        self.integrationsloader.add_tools(tools)
         # Add tools from memory and rag handlers
-        self.handlers.add_tools(self.tools)
+        self.handlers.add_tools(tools)
+        self.tools = tools
     
     def get_enabled_tools(self, mode_name: str | None = None) -> list:
         """Get the list of enabled tools
