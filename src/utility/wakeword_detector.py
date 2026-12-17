@@ -20,6 +20,9 @@ tells the UI it is listening, and treats the next sentence as the request.
 
 When TTS interruption is enabled, a wakeword (or a stop word, which needs a
 transcription) heard while TTS is playing stops the playback.
+
+While paused (e.g. another part of the app records the microphone) the
+detector keeps its stream open but ignores everything it hears.
 """
 
 import difflib
@@ -232,6 +235,7 @@ class WakewordDetector:
         self._command_deadline = None
         self._segment_is_follow_up = False
         self._feedback_tones = {}
+        self._paused = False
 
     def is_running(self):
         """Check if detector is running"""
@@ -289,6 +293,20 @@ class WakewordDetector:
     def set_stop_words(self, words):
         """Update TTS stop words at runtime"""
         self.stop_words = self._parse_wakewords(words)
+
+    def set_paused(self, paused):
+        """Ignore the microphone while paused. Safe to call from any thread."""
+        paused = bool(paused)
+        if paused != self._paused:
+            self._paused = paused
+            print(f"WakewordDetector: {'Paused' if paused else 'Resumed'}")
+
+    def is_paused(self):
+        return self._paused
+
+    def _listening(self):
+        """Return False once results of the current audio must be discarded."""
+        return self.running and not self._paused
 
     def set_feedback_sound(self, enabled):
         """Enable or disable the listening sounds at runtime"""
@@ -350,7 +368,7 @@ class WakewordDetector:
 
     def _notify_wakeword_recognized(self):
         """Notify the UI once for the current speech segment."""
-        if self._segment_wakeword_detected:
+        if self._segment_wakeword_detected or not self._listening():
             return
         self._segment_wakeword_detected = True
         print("WakewordDetector: Wakeword recognized")
@@ -398,6 +416,8 @@ class WakewordDetector:
             if not self._save_to_wav(frames, temp_file):
                 return
             wakeword_detected, stop_word_detected = self._detect_ongoing(temp_file)
+            if not self._listening():
+                return
             if wakeword_detected:
                 self._notify_wakeword_recognized()
             if self._tts_interrupt_active() and (wakeword_detected or stop_word_detected):
@@ -595,7 +615,7 @@ class WakewordDetector:
 
     def _play_feedback(self, kind):
         """Play a feedback sound on the detector thread, then drop the audio it recorded."""
-        if not self.feedback_sound or self.audio is None or not self.running:
+        if not self.feedback_sound or self.audio is None or not self._listening():
             return
         stream = None
         try:
@@ -654,11 +674,15 @@ class WakewordDetector:
             # The microphone may be hearing the voice reply, not the user
             print("WakewordDetector: Ignoring speech while TTS is playing, still waiting for the request")
             return
+        if not self._listening():
+            return
         if self.audio_callback:
             self._end_command_wait()
             self.audio_callback(temp_file_path)
             return
         transcript = self._transcribe_audio(temp_file_path) or ""
+        if not self._listening():
+            return
         span = find_wakeword(transcript, self.wakewords + self._handler_wakewords())
         if span is not None:
             command = extract_command(transcript, span)
@@ -742,6 +766,9 @@ class WakewordDetector:
                 transcript = heard = self._transcribe_audio(temp_file_path) or ""
                 detected = find_wakeword(transcript, self.wakewords) is not None
 
+            if not self._listening():
+                print("WakewordDetector: Paused while processing, discarding speech")
+                return
             if not detected:
                 if tts_playing and find_wakeword(heard, self.stop_words, fuzzy=False):
                     self._interrupt_tts()
@@ -766,6 +793,9 @@ class WakewordDetector:
             if transcript is None:
                 print("WakewordDetector: Wakeword found, transcribing full audio with primary STT")
                 transcript = self._transcribe_audio(temp_file_path) or ""
+            if not self._listening():
+                print("WakewordDetector: Paused while processing, discarding speech")
+                return
             command = self._extract_command(transcript, True)
             if command:
                 print(f"WakewordDetector: Wakeword detected! Command: '{command}'")
@@ -837,6 +867,21 @@ class WakewordDetector:
 
                     frame = self.stream.read(self.chunk_size, exception_on_overflow=False)
                     if not frame:
+                        continue
+
+                    if self._paused:
+                        # Keep reading so no stale audio is buffered on resume
+                        if in_speech:
+                            print("WakewordDetector: Paused, dropping current speech")
+                            if self.on_transcribing_done:
+                                GLib.idle_add(self.on_transcribing_done)
+                        in_speech = False
+                        speech_frames = []
+                        silence_frames = 0
+                        consecutive_speech_frames = 0
+                        voiced_frames = 0
+                        pre_buffer.clear()
+                        self._end_command_wait()
                         continue
 
                     if not in_speech:

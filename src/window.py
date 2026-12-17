@@ -98,6 +98,7 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
         self._wakeword_restart_pending = False
         self._wakeword_stop_source_id = None
         self._wakeword_listening_tab = None
+        self._active_call_panels = set()
         # Breakpoint - Collapse the sidebar when the window is too narrow
         breakpoint = Adw.Breakpoint(condition=Adw.BreakpointCondition.new_length(Adw.BreakpointConditionLengthType.MAX_WIDTH, 1000, Adw.LengthUnit.PX))
         breakpoint.add_setter(self.main_program_block, "collapsed", True)
@@ -1483,6 +1484,7 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
                 self.wakeword_detector = None
                 return
             self.wakeword_listening = True
+            self.update_wakeword_pause()
 
             # Update UI
             def update_ui():
@@ -1539,6 +1541,33 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
             self._wakeword_restart_pending = False
             self.start_wakeword_detection()
         return GLib.SOURCE_REMOVE
+
+    def _microphone_recording(self):
+        """Return True while this window records the microphone outside wakeword detection."""
+        return bool(
+            getattr(self, "recording", False)
+            or getattr(self, "_recording_stopping", False)
+            or getattr(self, "_active_call_panels", None)
+        )
+
+    def update_wakeword_pause(self):
+        """Pause wakeword detection in every window while any of them records the microphone."""
+        app = self.get_application()
+        windows = list(getattr(app, "main_windows", None) or [])
+        if self not in windows:
+            windows.append(self)
+        recording = any(
+            window._microphone_recording() for window in windows
+            if hasattr(window, "_microphone_recording")
+        )
+        for window in windows:
+            detector = getattr(window, "wakeword_detector", None)
+            if detector is not None:
+                detector.set_paused(recording)
+
+    def _wakeword_ui_blocked(self):
+        """The mic button belongs to the chat recording, not to wakeword feedback."""
+        return self.recording or self._recording_stopping
 
     def _wakeword_steers(self):
         return self.controller.settings.get_string("wakeword-message-action") == "steer"
@@ -1629,6 +1658,8 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
 
     def on_wakeword_speech_started(self):
         """Callback when speech is detected during wakeword listening."""
+        if self._wakeword_ui_blocked():
+            return
         tab = self.get_active_chat_tab()
         if tab is not None:
             self._wakeword_audio_target = (tab, tab.chat_id)
@@ -1636,12 +1667,16 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
 
     def on_wakeword_transcribing(self):
         """Callback when transcription starts during wakeword listening."""
+        if self._wakeword_ui_blocked():
+            return
         tab = self.get_active_chat_tab()
         if tab is not None:
             GLib.idle_add(tab.set_mic_transcribing)
 
     def on_wakeword_transcribing_done(self):
         """Callback when transcription completes during wakeword listening."""
+        if self._wakeword_ui_blocked():
+            return
         tab = self.get_active_chat_tab()
         if tab is not None:
             GLib.idle_add(tab.set_mic_normal)
@@ -2125,8 +2160,10 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
             # Handler was not connected to this function
             pass
         button.remove_css_class("suggested-action")
+        button.remove_css_class("warning")
         button.add_css_class("error")
         button.connect("clicked", self.stop_recording)
+        self.update_wakeword_pause()
         direct = self.controller.settings.get_boolean("direct-audio-input")
         transcribe_direct = self.controller.settings.get_boolean("audio-transcribe")
         stt = self.controller.handlers.stt
@@ -2220,10 +2257,12 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
         recorder = getattr(self, "recorder", None)
         if recorder is not None:
             recorder.stop_recording()
+        self.update_wakeword_pause()
 
     def stop_recording_ui(self, button, tab=None):
         """Update the UI to show that the recording has been stopped"""
         self._recording_stopping = False
+        self.update_wakeword_pause()
         button.set_child(None)
         button.set_icon_name("audio-input-microphone-symbolic")
         button.add_css_class("suggested-action")
@@ -3591,6 +3630,16 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
             self.show_sidebar()
         
         call_panel.connect("convert-to-chat", on_convert_to_chat)
+
+        def on_call_state_changed(call_panel):
+            if call_panel.call_active:
+                self._active_call_panels.add(call_panel)
+            else:
+                self._active_call_panels.discard(call_panel)
+            self.update_wakeword_pause()
+
+        call_panel.connect("call-started", on_call_state_changed)
+        call_panel.connect("call-ended", on_call_state_changed)
         
         self.show_sidebar()
         self.canvas_tabs.set_selected_page(tab)

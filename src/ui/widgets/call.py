@@ -222,6 +222,7 @@ class CallPanel(Gtk.Box):
     """Modern call screen widget for live voice conversation with AI"""
     
     __gsignals__ = {
+        'call-started': (GObject.SignalFlags.RUN_FIRST, None, ()),
         'call-ended': (GObject.SignalFlags.RUN_FIRST, None, ()),
         'transcript-updated': (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         'convert-to-chat': (GObject.SignalFlags.RUN_FIRST, None, ()),
@@ -724,6 +725,7 @@ class CallPanel(Gtk.Box):
             daemon=True,
         )
         self.timer_thread.start()
+        self.emit('call-started')
 
     def _start_call_after_capture_stopped(self):
         """Start a deferred call once the prior capture owns no resources."""
