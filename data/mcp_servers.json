@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_revision": 5,
+  "catalog_revision": 6,
   "applications": [
     {
       "id": "parallel_search",
@@ -84,7 +84,7 @@
             "type": "secret",
             "label": "Personal access token",
             "description": "The token is stored with your existing MCP server settings.",
-            "placeholder": "github_pat_…",
+            "placeholder": "github_pat_\u2026",
             "required": true
           }
         ]
@@ -160,7 +160,10 @@
           "type": "git_repository",
           "repository": "https://github.com/bilelmoussaoui/gnome-mcp-server.git",
           "directory": "gnome-mcp-server",
-          "required_paths": ["Cargo.toml", "src"],
+          "required_paths": [
+            "Cargo.toml",
+            "src"
+          ],
           "enabled_by_default": true,
           "description": "Newelle downloads the GNOME MCP server into its MCP folder and runs Cargo from that checkout.",
           "instructions": "The first connection may take a while while Cargo downloads and builds the Rust dependencies.",
@@ -198,7 +201,9 @@
           "type": "git_repository",
           "repository": "https://github.com/stefanoamorelli/hyprmcp.git",
           "directory": "hyprmcp",
-          "required_paths": ["hyprmcp/server.py"],
+          "required_paths": [
+            "hyprmcp/server.py"
+          ],
           "description": "Newelle downloads the Hyprland MCP bridge into its MCP folder and configures the installed path automatically.",
           "instructions": "Keep Hyprland running with the same instance signature. If Hyprland is restarted, reconnect this server with the new HYPRLAND_INSTANCE_SIGNATURE value."
         },
@@ -243,7 +248,9 @@
         "type": "stdio",
         "title": "KWin",
         "command": "uvx",
-        "args": ["kwin-mcp"],
+        "args": [
+          "kwin-mcp"
+        ],
         "env": {}
       }
     },
@@ -259,7 +266,9 @@
           "type": "git_repository",
           "repository": "https://projects.blender.org/lab/blender_mcp.git",
           "directory": "blender-mcp",
-          "required_paths": ["mcp/pyproject.toml"],
+          "required_paths": [
+            "mcp/pyproject.toml"
+          ],
           "description": "Newelle downloads Blender's official MCP bridge into its MCP folder and configures the bridge path automatically.",
           "instructions": "In Blender, enable the Blender Lab MCP extension and start its local service before using the tools. Keep Blender open while this connection is enabled."
         },
@@ -312,7 +321,10 @@
           "type": "git_repository",
           "repository": "https://github.com/D-Ogi/mcp-kdenlive.git",
           "directory": "kdenlive-mcp",
-          "required_paths": ["mcp_kdenlive/__init__.py", "requirements.txt"],
+          "required_paths": [
+            "mcp_kdenlive/__init__.py",
+            "requirements.txt"
+          ],
           "description": "Newelle downloads the Kdenlive MCP bridge into its MCP folder and configures its Python dependencies automatically.",
           "instructions": "Start the patched Kdenlive build before using these tools. The regular Kdenlive release does not expose the required D-Bus scripting API."
         }
@@ -348,7 +360,11 @@
           "type": "git_repository",
           "repository": "https://github.com/maorcc/gimp-mcp.git",
           "directory": "gimp-mcp",
-          "required_paths": ["gimp_mcp_server.py", "gimp-mcp-plugin.py", "pyproject.toml"],
+          "required_paths": [
+            "gimp_mcp_server.py",
+            "gimp-mcp-plugin.py",
+            "pyproject.toml"
+          ],
           "enabled_by_default": false,
           "description": "Newelle downloads the GIMP MCP bridge and plug-in into its MCP folder and runs it with Python 3.13 for native dependency compatibility.",
           "instructions": "Automatic setup installs gimp-mcp-plugin.py into GIMP's plug-ins folder. If automatic setup is disabled, install the plug-in manually, mark it executable, and restart GIMP. Open an image, then choose Tools > MCP > Start MCP Server before using the tools.",
@@ -393,7 +409,10 @@
         "type": "stdio",
         "title": "Playwright",
         "command": "npx",
-        "args": ["-y", "@playwright/mcp@0.0.78"],
+        "args": [
+          "-y",
+          "@playwright/mcp@0.0.78"
+        ],
         "env": {}
       }
     },
@@ -410,7 +429,10 @@
         "type": "stdio",
         "title": "Email",
         "command": "npx",
-        "args": ["-y", "@marlinjai/email-mcp"],
+        "args": [
+          "-y",
+          "@marlinjai/email-mcp"
+        ],
         "env": {}
       }
     },
@@ -449,7 +471,9 @@
         "type": "stdio",
         "title": "CalDAV",
         "command": "uvx",
-        "args": ["mcp-caldav"],
+        "args": [
+          "mcp-caldav"
+        ],
         "env": {
           "CALDAV_URL": "${calendar_url}",
           "CALDAV_USERNAME": "${username}",
@@ -480,7 +504,11 @@
         "type": "stdio",
         "title": "Obsidian",
         "command": "npx",
-        "args": ["-y", "@bitbonsai/mcpvault@latest", "${vault}"],
+        "args": [
+          "-y",
+          "@bitbonsai/mcpvault@latest",
+          "${vault}"
+        ],
         "env": {}
       }
     },
@@ -677,7 +705,7 @@
     {
       "id": "google_workspace_drive",
       "name": "Google Workspace Drive",
-      "description": "Search, read, create, copy, and inspect files and permissions in Google Drive through Google’s MCP server.",
+      "description": "Search, read, create, copy, and inspect files and permissions in Google Drive through Google\u2019s MCP server.",
       "logo_url": "https://www.gstatic.com/images/branding/product/2x/drive_48dp.png",
       "setup": {
         "instructions": "Your browser will open so you can sign in to Google and authorize Drive access.",
@@ -713,7 +741,7 @@
     {
       "id": "godaddy",
       "name": "GoDaddy",
-      "description": "Search for domain names and check domain availability through GoDaddy’s public MCP server.",
+      "description": "Search for domain names and check domain availability through GoDaddy\u2019s public MCP server.",
       "logo_url": "https://www.godaddy.com/favicon.ico",
       "setup": {
         "instructions": "No account or API credential is required for the public domain-search tools.",
@@ -780,7 +808,10 @@
           "type": "git_repository",
           "repository": "https://github.com/patrup/mcp-libre.git",
           "directory": "mcp-libre",
-          "required_paths": ["pyproject.toml", "src/main.py"],
+          "required_paths": [
+            "pyproject.toml",
+            "src/main.py"
+          ],
           "description": "Newelle downloads the mcp-libre repository into its MCP setup folder and uses uv to run the server from that checkout.",
           "instructions": "Keep LibreOffice installed and accessible from the command line. The repository can optionally use LIBREOFFICE_PATH when LibreOffice is not on the default PATH."
         }
@@ -825,7 +856,11 @@
         "type": "stdio",
         "title": "Kubernetes",
         "command": "uvx",
-        "args": ["kubernetes-mcp-server@latest", "--kubeconfig", "${kubeconfig}"],
+        "args": [
+          "kubernetes-mcp-server@latest",
+          "--kubeconfig",
+          "${kubeconfig}"
+        ],
         "env": {}
       }
     },
@@ -908,6 +943,27 @@
         "type": "http",
         "title": "Keenable Search",
         "url": "https://api.keenable.ai/mcp-public",
+        "headers": {
+          "User-Agent": "Newelle/1.6.0"
+        },
+        "auth": {
+          "type": "none"
+        }
+      }
+    },
+    {
+      "id": "health_vietnam",
+      "name": "Health Vietnam",
+      "description": "Search evidence-based medical guides, WHO Asia-Pacific clinical calculators, and 15-language health knowledge with no account or API key (non-diagnostic; do not send PHI).",
+      "logo_url": "https://healthvietnam.com/favicon.ico",
+      "setup": {
+        "instructions": "Connect to add Health Vietnam's 11 read-only medical, nutrition, clinical calculator, and healthcare workforce tools to Newelle. No account, API key, or local server is required. For educational/reference use only (non-diagnostic; avoid sending identifiable patient health information).",
+        "help_url": "https://github.com/healthvietnam/healthvietnam.com"
+      },
+      "server": {
+        "type": "http",
+        "title": "Health Vietnam",
+        "url": "https://healthvietnam.com/mcp",
         "headers": {
           "User-Agent": "Newelle/1.6.0"
         },
