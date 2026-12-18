@@ -271,6 +271,7 @@ utility_sources = [
   'utility/profile_settings.py',
   'utility/audio_recorder.py',
   'utility/audio_input.py',
+  'utility/live_transcription.py',
   'utility/message_chunk.py',
   'utility/model_icons.py',
   'utility/website_scraper.py',

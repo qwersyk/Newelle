@@ -1,5 +1,5 @@
 from ...utility.media import extract_audio, audio_text
-from gi.repository import Gtk, Adw, GLib, Gio, GObject, Gdk
+from gi.repository import Gtk, Adw, GLib, Gio, GObject, Gdk, Pango
 import threading
 import time
 import os
@@ -13,6 +13,7 @@ from collections import deque
 
 from ...utility.strings import clean_message_tts
 from ...utility.vad import VoiceActivityDetector
+from ...utility.live_transcription import LiveTranscription
 
 
 CALL_CSS = """
@@ -221,6 +222,7 @@ class CallPanel(Gtk.Box):
     """Modern call screen widget for live voice conversation with AI"""
     
     __gsignals__ = {
+        'call-started': (GObject.SignalFlags.RUN_FIRST, None, ()),
         'call-ended': (GObject.SignalFlags.RUN_FIRST, None, ()),
         'transcript-updated': (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         'convert-to-chat': (GObject.SignalFlags.RUN_FIRST, None, ()),
@@ -255,6 +257,7 @@ class CallPanel(Gtk.Box):
         self._active_turn_generation = None
         self._pending_barge_in = None
         self._barge_in_capture = False
+        self._active_live_transcription = None
 
         # Get username
         self.username = self.controller.newelle_settings.username
@@ -415,6 +418,11 @@ class CallPanel(Gtk.Box):
             visible=False
         )
         main_box.append(self.activity_indicator)
+        self.live_transcript = Gtk.Label(
+            visible=False, ellipsize=Pango.EllipsizeMode.START,
+            max_width_chars=48, css_classes=["call-transcript-label"],
+        )
+        main_box.append(self.live_transcript)
 
         # Bottom spacer
         main_box.append(Gtk.Box(vexpand=True))
@@ -591,15 +599,25 @@ class CallPanel(Gtk.Box):
     
     def _on_mute_clicked(self, button):
         """Handle mute button click"""
+        pending_barge_in = None
+        live_transcription = None
         with self._turn_lock:
             self.is_muted = not self.is_muted
             if self.is_muted:
                 # Drop any capture queued before the mute request.  The
                 # recording worker will reset its VAD state on its next
                 # chunk, while keeping the native stream open for unmute.
+                pending_barge_in = self._pending_barge_in
                 self._pending_barge_in = None
                 self._barge_in_capture = False
+                live_transcription = self._active_live_transcription
+                self._active_live_transcription = None
+        if pending_barge_in is not None and pending_barge_in[2] is not None:
+            pending_barge_in[2].cancel()
+        if live_transcription is not None:
+            live_transcription.cancel()
         if self.is_muted:
+            self._set_live_transcript("")
             button.add_css_class("call-button-mute-active")
             button.get_child().set_from_icon_name("microphone-disabled-symbolic")
             self.activity_indicator.set_label(_("Muted"))
@@ -707,6 +725,7 @@ class CallPanel(Gtk.Box):
             daemon=True,
         )
         self.timer_thread.start()
+        self.emit('call-started')
 
     def _start_call_after_capture_stopped(self):
         """Start a deferred call once the prior capture owns no resources."""
@@ -731,8 +750,16 @@ class CallPanel(Gtk.Box):
         self.user_speaking = False
 
         with self._turn_lock:
+            pending_barge_in = self._pending_barge_in
             self._pending_barge_in = None
             self._barge_in_capture = False
+
+        if pending_barge_in is not None and pending_barge_in[2] is not None:
+            pending_barge_in[2].cancel()
+        live_transcription = self._active_live_transcription
+        self._active_live_transcription = None
+        if live_transcription is not None:
+            live_transcription.cancel()
         
         # Stop TTS
         if hasattr(self.controller, 'handlers') and self.controller.handlers.tts:
@@ -755,6 +782,7 @@ class CallPanel(Gtk.Box):
         self.timer_label.set_visible(False)
         self.waveform_box.set_visible(False)
         self.activity_indicator.set_visible(False)
+        self._set_live_transcript("")
         self.mute_button.set_sensitive(False)
         self.speaker_button.set_sensitive(False)
         self.avatar_ring.remove_css_class("call-avatar-ring-speaking")
@@ -803,10 +831,15 @@ class CallPanel(Gtk.Box):
         speech_buffer = []
         finalize_deadline = None
         capture_is_barge_in = False
+        live_transcription = None
         microphone_was_suppressed = False
 
         def reset_capture():
-            nonlocal speech_buffer, finalize_deadline, capture_is_barge_in
+            nonlocal speech_buffer, finalize_deadline, capture_is_barge_in, live_transcription
+            if live_transcription is not None:
+                live_transcription.cancel()
+                clear_live_preview(live_transcription)
+            live_transcription = None
             speech_buffer = []
             finalize_deadline = None
             capture_is_barge_in = False
@@ -814,6 +847,11 @@ class CallPanel(Gtk.Box):
             self.vad.reset()
             with self._turn_lock:
                 self._barge_in_capture = False
+
+        def clear_live_preview(session):
+            if self._active_live_transcription is session:
+                self._active_live_transcription = None
+                GLib.idle_add(self._clear_live_transcript, call_generation)
 
         try:
             pyaudio_instance = pyaudio.PyAudio()
@@ -897,6 +935,22 @@ class CallPanel(Gtk.Box):
                     else:
                         speech_buffer = list(audio_prebuffer)
                         started_new_capture = True
+                        stt = getattr(self.controller.handlers, "stt", None)
+                        live_transcription = LiveTranscription.start(
+                            stt,
+                            self.sample_rate,
+                            lambda session, text: GLib.idle_add(
+                                self._show_live_transcript, session, call_generation, text
+                            ),
+                            direct_audio=(
+                                self.controller.settings.get_boolean("direct-audio-input")
+                                and not self.controller.settings.get_boolean("audio-transcribe")
+                            ),
+                        )
+                        self._active_live_transcription = live_transcription
+                        if live_transcription is not None:
+                            for frame in speech_buffer:
+                                live_transcription.feed(frame)
                         capture_is_barge_in = (
                             turn_in_progress
                             and self.listen_during_tts
@@ -910,6 +964,8 @@ class CallPanel(Gtk.Box):
 
                 if (is_speech or self.vad.is_speaking or finalize_deadline is not None) and not started_new_capture:
                     speech_buffer.append(audio_data)
+                    if live_transcription is not None:
+                        live_transcription.feed(audio_data)
 
                 if speech_ended:
                     GLib.idle_add(self._on_speech_ended, call_generation)
@@ -921,11 +977,16 @@ class CallPanel(Gtk.Box):
                     and time.monotonic() >= finalize_deadline
                 ):
                     if speech_buffer:
+                        if live_transcription is not None:
+                            live_transcription.end_input()
+                            clear_live_preview(live_transcription)
                         self._process_speech(
                             b''.join(speech_buffer),
                             call_generation,
                             capture_is_barge_in,
+                            live_transcription,
                         )
+                        live_transcription = None
                     reset_capture()
 
         except Exception as e:
@@ -934,6 +995,7 @@ class CallPanel(Gtk.Box):
             print(traceback.format_exc())
             GLib.idle_add(self._end_call_if_current, call_generation)
         finally:
+            reset_capture()
             # The capture worker is the sole owner of these native objects.
             # In particular, do not move this teardown to end_call(): that
             # method runs on GTK's thread while read() may still be active.
@@ -1036,15 +1098,37 @@ class CallPanel(Gtk.Box):
             self.activity_indicator.set_label(_("Listening..."))
             self.activity_indicator.remove_css_class("call-speaking-indicator")
             self.activity_indicator.add_css_class("call-listening-indicator")
+
+    def _show_live_transcript(self, live_transcription, call_generation, text):
+        if (
+            live_transcription is not None
+            and self._active_live_transcription is live_transcription
+            and self._is_current_call(call_generation)
+            and not self.is_muted
+        ):
+            self._set_live_transcript(text)
+        return GLib.SOURCE_REMOVE
+
+    def _clear_live_transcript(self, call_generation):
+        if self._is_current_call(call_generation) and self._active_live_transcription is None:
+            self._set_live_transcript("")
+        return GLib.SOURCE_REMOVE
+
+    def _set_live_transcript(self, text):
+        self.live_transcript.set_label(text)
+        self.live_transcript.set_tooltip_text(text or None)
+        self.live_transcript.set_visible(bool(text))
     
-    def _process_speech(self, audio_data, call_generation, is_barge_in=False):
+    def _process_speech(self, audio_data, call_generation, is_barge_in=False, live_transcription=None):
         """Start or queue one serialized STT/LLM/TTS turn."""
         if not audio_data or not self._is_current_call(call_generation):
+            if live_transcription is not None:
+                live_transcription.cancel()
             return
 
         turn_thread = threading.Thread(
             target=self._run_turn,
-            args=(bytes(audio_data), call_generation),
+            args=(bytes(audio_data), call_generation, live_transcription),
             daemon=True,
         )
 
@@ -1055,7 +1139,9 @@ class CallPanel(Gtk.Box):
                     and self._active_turn_generation == call_generation
                     and self._pending_barge_in is None
                 ):
-                    self._pending_barge_in = (bytes(audio_data), call_generation)
+                    self._pending_barge_in = (bytes(audio_data), call_generation, live_transcription)
+                elif live_transcription is not None:
+                    live_transcription.cancel()
                 return
 
             self._turn_in_progress = True
@@ -1064,7 +1150,7 @@ class CallPanel(Gtk.Box):
 
         turn_thread.start()
 
-    def _run_turn(self, audio_data, call_generation):
+    def _run_turn(self, audio_data, call_generation, live_transcription=None):
         """Write one immutable capture, process it, and release the turn."""
         temp_path = None
         try:
@@ -1085,7 +1171,8 @@ class CallPanel(Gtk.Box):
                 wf.setframerate(self.sample_rate)
                 wf.writeframes(audio_data)
 
-            self._recognize_and_respond(temp_path, call_generation)
+            self._recognize_and_respond(temp_path, call_generation, live_transcription)
+            live_transcription = None
         except Exception as e:
             import traceback
             print(f"Error processing call audio: {e}")
@@ -1098,6 +1185,8 @@ class CallPanel(Gtk.Box):
                 True,
             )
         finally:
+            if live_transcription is not None:
+                live_transcription.cancel()
             if temp_path is not None:
                 try:
                     os.remove(temp_path)
@@ -1110,6 +1199,7 @@ class CallPanel(Gtk.Box):
     def _finish_turn(self, call_generation):
         """Release the active turn or start its single pending barge-in."""
         pending_barge_in = None
+        discarded_barge_in = None
 
         with self._turn_lock:
             if self._active_turn_generation != call_generation:
@@ -1123,18 +1213,22 @@ class CallPanel(Gtk.Box):
                 pending_barge_in = self._pending_barge_in
                 self._pending_barge_in = None
             else:
+                discarded_barge_in = self._pending_barge_in
                 self._pending_barge_in = None
                 self._turn_in_progress = False
                 self._active_turn_generation = None
                 self.processing_thread = None
 
+        if discarded_barge_in is not None and discarded_barge_in[2] is not None:
+            discarded_barge_in[2].cancel()
+
         if pending_barge_in is None:
             return
 
-        audio_data, pending_generation = pending_barge_in
+        audio_data, pending_generation, live_transcription = pending_barge_in
         turn_thread = threading.Thread(
             target=self._run_turn,
-            args=(audio_data, pending_generation),
+            args=(audio_data, pending_generation, live_transcription),
             daemon=True,
         )
         with self._turn_lock:
@@ -1143,14 +1237,14 @@ class CallPanel(Gtk.Box):
             self.processing_thread = turn_thread
         turn_thread.start()
     
-    def _recognize_and_respond(self, audio_path, call_generation):
+    def _recognize_and_respond(self, audio_path, call_generation, live_transcription=None):
         """Recognize speech and get AI response"""
         try:
             if not self._is_current_call(call_generation):
                 return
 
             # Get STT handler
-            stt = self.controller.handlers.stt
+            stt = live_transcription.stt if live_transcription is not None else self.controller.handlers.stt
             direct_audio = self.controller.settings.get_boolean("direct-audio-input")
             if not direct_audio and (not stt or not stt.is_installed()):
                 GLib.idle_add(
@@ -1165,9 +1259,19 @@ class CallPanel(Gtk.Box):
             # Recognize
             if direct_audio:
                 text = self.controller.audio_input.prepare_audio_input(
-                    audio_path, lambda: self._is_current_call(call_generation))
+                    audio_path,
+                    lambda: self._is_current_call(call_generation),
+                    live_transcription,
+                )
+                live_transcription = None  # AudioInputManager owns the transcript.
             else:
-                text = stt.recognize_file(audio_path)
+                text = live_transcription.result(
+                    lambda: self._is_current_call(call_generation)
+                ) if live_transcription is not None else None
+                if not self._is_current_call(call_generation):
+                    return
+                if not text:
+                    text = stt.recognize_file(audio_path)
             if not self._is_current_call(call_generation) or not text or text.strip() == "":
                 return
 
@@ -1194,6 +1298,9 @@ class CallPanel(Gtk.Box):
                 _("Recognition error. Please try again."),
                 True
             )
+        finally:
+            if live_transcription is not None:
+                live_transcription.cancel()
     
     def _get_ai_response(self, user_message, call_generation):
         """Get AI response and play TTS using run_llm_with_tools"""

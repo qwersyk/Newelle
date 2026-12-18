@@ -129,6 +129,13 @@ class GUIAPIInterface(Interface):
             chat_id: int
             stream: bool = False
 
+        class PendingMessageRequest(BaseModel):
+            message: str
+            steer: bool = False
+
+        class StopMessageRequest(BaseModel):
+            chat_id: Optional[int] = None
+
         class RunLLMRequest(BaseModel):
             message: str
             chat_id: int
@@ -219,6 +226,46 @@ class GUIAPIInterface(Interface):
         class ToolInteractRequest(BaseModel):
             interaction_id: str
             option_index: int
+
+        class APIPendingMessage:
+            def __init__(self, message: str, steer: bool):
+                self.pending_id = str(uuid.uuid4())
+                self.message = message
+                self.preview = " ".join(message.split())[:160]
+                self.attachment_name = ""
+                self.steer = steer
+
+        active_streams: dict[int, dict] = {}
+        active_streams_lock = threading.RLock()
+        pending_messages_lock = threading.RLock()
+
+        def pending_messages_for(chat_id):
+            return controller.workspace_storage.pending_messages.get(chat_id, [])
+
+        def pending_message_id(pending):
+            return getattr(pending, "pending_id", str(id(pending)))
+
+        def pending_messages_payload(chat_id):
+            with pending_messages_lock:
+                return [{
+                    "id": pending_message_id(pending),
+                    "message": pending.message,
+                    "preview": pending.preview,
+                    "steer": pending.steer,
+                } for pending in sorted(pending_messages_for(chat_id), key=lambda item: not item.steer)]
+
+        def update_pending_button(chat_id):
+            window = _get_window(controller)
+            if window is None:
+                return
+            try:
+                from gi.repository import GLib
+                page = window.get_tab_for_chat(chat_id)
+                tab = page.get_child() if page is not None else None
+                if tab is not None:
+                    GLib.idle_add(tab._update_pending_button)
+            except (ImportError, AttributeError, RuntimeError):
+                pass
 
         class ReloadRequest(BaseModel):
             reload_type: str
@@ -549,11 +596,24 @@ class GUIAPIInterface(Interface):
             return {"status": "ok"}
 
         @app.post("/api/messages/stop")
-        def api_stop_chat():
+        def api_stop_chat(req: Optional[StopMessageRequest] = Body(default=None)):
             window = _get_window(controller)
             if window is None:
                 raise HTTPException(status_code=503, detail="Window not available")
-            window.stop_chat()
+            chat_id = req.chat_id if req is not None else None
+            if chat_id is not None:
+                with active_streams_lock:
+                    stream_state = active_streams.get(chat_id)
+                if stream_state is not None:
+                    stream_state["stop_event"].set()
+                    controller.stop_workspace_request(chat_id)
+                else:
+                    page = window.get_tab_for_chat(chat_id)
+                    tab = page.get_child() if page is not None else None
+                    if tab is not None:
+                        tab.stop_chat()
+            else:
+                window.stop_chat()
             return {"status": "ok"}
 
         @app.post("/api/messages/{message_id}/reload")
@@ -2487,86 +2547,209 @@ class GUIAPIInterface(Interface):
         # ============================================================ #
         #                       SSE STREAMING                           #
         # ============================================================ #
+        @app.get("/api/chats/{chat_id}/pending-messages")
+        def api_get_pending_messages(chat_id: int):
+            _get_api_chat(chat_id)
+            return {"messages": pending_messages_payload(chat_id)}
+
+        @app.post("/api/chats/{chat_id}/pending-messages")
+        def api_add_pending_message(chat_id: int, req: PendingMessageRequest):
+            _get_api_chat(chat_id)
+            if not req.message.strip():
+                raise HTTPException(status_code=400, detail="Message cannot be empty")
+            with active_streams_lock:
+                stream_state = active_streams.get(chat_id)
+                if stream_state is None:
+                    raise HTTPException(status_code=409, detail="Chat is no longer generating")
+                with stream_state["condition"]:
+                    if not stream_state["accepting"]:
+                        raise HTTPException(status_code=409, detail="Chat is no longer generating")
+                    pending = APIPendingMessage(req.message, req.steer)
+                    with pending_messages_lock:
+                        controller.workspace_storage.pending_messages.setdefault(chat_id, []).append(pending)
+                        payload = pending_messages_payload(chat_id)
+                    stream_state["condition"].notify_all()
+            update_pending_button(chat_id)
+            return {"messages": payload}
+
+        @app.delete("/api/chats/{chat_id}/pending-messages/{pending_id}")
+        def api_remove_pending_message(chat_id: int, pending_id: str):
+            _get_api_chat(chat_id)
+            removed = False
+            with pending_messages_lock:
+                pending = pending_messages_for(chat_id)
+                item = next((item for item in pending if pending_message_id(item) == pending_id), None)
+                if item is not None:
+                    pending.remove(item)
+                    removed = True
+                    if not pending:
+                        controller.workspace_storage.pending_messages.pop(chat_id, None)
+                payload = pending_messages_payload(chat_id)
+            if not removed:
+                raise HTTPException(status_code=404, detail="Pending message not found")
+            update_pending_button(chat_id)
+            return {"messages": payload}
+
         @app.get("/api/chats/{chat_id}/stream")
         def api_stream_chat_events(chat_id: int):
             """SSE endpoint for real-time generation with tool support."""
             if chat_id not in controller.workspace_chats():
                 raise HTTPException(status_code=404, detail="Chat not found")
 
+            stream_state = {
+                "condition": threading.Condition(threading.RLock()),
+                "accepting": True,
+                "stop_event": threading.Event(),
+            }
+            with active_streams_lock:
+                if chat_id in active_streams:
+                    raise HTTPException(status_code=409, detail="Chat is already generating")
+                active_streams[chat_id] = stream_state
+
             q = queue.Queue()
             done_sentinel = object()
 
+            def pop_pending(steering_only=False):
+                with pending_messages_lock:
+                    pending = controller.workspace_storage.pending_messages.get(chat_id, [])
+                    index = next((i for i, item in enumerate(pending) if item.steer), None)
+                    if index is None and not steering_only and pending:
+                        index = 0
+                    if index is None:
+                        return None
+                    item = pending.pop(index)
+                    if not pending:
+                        controller.workspace_storage.pending_messages.pop(chat_id, None)
+                update_pending_button(chat_id)
+                return item
+
+            def take_steering_messages():
+                with stream_state["condition"]:
+                    messages = []
+                    while True:
+                        item = pop_pending(steering_only=True)
+                        if item is None:
+                            break
+                        messages.append(item.message)
+                    return messages
+
+            def take_next_turn():
+                # Give a just-finishing response a brief boundary for a message
+                # submitted at the same time as its final stream event.
+                with stream_state["condition"]:
+                    item = pop_pending()
+                    if item is None and not stream_state["stop_event"].is_set():
+                        stream_state["condition"].wait(timeout=0.3)
+                        item = pop_pending()
+                    return item
+
+            def close_stream():
+                with active_streams_lock:
+                    with stream_state["condition"]:
+                        stream_state["accepting"] = False
+                    if active_streams.get(chat_id) is stream_state:
+                        active_streams.pop(chat_id, None)
+
             def run():
-                # Pop the last user message so run_llm_with_tools can re-add it
-                chat = controller.get_chat_by_id(chat_id)
-                if not chat or chat[-1].get("User") != "User":
-                    q.put(("error", "No user message found in chat"))
-                    q.put(done_sentinel)
-                    return
-                message = chat.pop()["Message"]
-                controller.set_chat_by_id(chat_id, chat)
-
-                accumulated = ""
-                last_cumulative = ""
-
-                def on_stream(text: str):
-                    nonlocal accumulated, last_cumulative
-                    # LLM handlers send cumulative text (full response so far).
-                    # Compute the actual delta to send to the frontend.
-                    if text.startswith(last_cumulative):
-                        delta = text[len(last_cumulative):]
-                    else:
-                        # New iteration (e.g. after a tool call) – cumulative text reset
-                        delta = text
-                    last_cumulative = text
-                    accumulated += delta
-                    if delta:
-                        q.put(("chunk", delta))
-
-                def on_tool_result(tool_name: str, result):
-                    if result.requires_interaction and result.interaction_options:
-                        interaction_id = str(uuid.uuid4())[:8]
-                        options_data = [{"title": opt.title, "index": i} for i, opt in enumerate(result.interaction_options)]
-                        pending_interactions[interaction_id] = {
-                            "options": result.interaction_options,
-                            "event": threading.Event(),
-                        }
-                        q.put(("tool_interaction", {
-                            "interaction_id": interaction_id,
-                            "tool_name": tool_name,
-                            "display_text": result.display_text,
-                            "options": options_data,
-                        }))
-                        # Block until the user responds via POST /api/tools/interact
-                        pending_interactions[interaction_id]["event"].wait()
-                        output = result.get_output() if hasattr(result, 'get_output') else str(result)
-                        del pending_interactions[interaction_id]
-                        q.put(("tool", {
-                            "tool": tool_name,
-                            "output": output,
-                            "display_text": getattr(result, "display_text", None),
-                        }))
-                    else:
-                        output = result.get_output() if hasattr(result, 'get_output') else str(result)
-                        q.put(("tool", {
-                            "tool": tool_name,
-                            "output": output,
-                            "display_text": getattr(result, "display_text", None),
-                        }))
-
                 try:
-                    controller.run_llm_with_tools(
-                        message=message,
-                        chat_id=chat_id,
-                        on_message_callback=on_stream,
-                        on_tool_result_callback=on_tool_result,
-                        save_chat=True,
-                        force_tools_on_main_thread=True,
-                    )
-                    q.put(("finished", {"message": accumulated}))
-                except Exception as e:
-                    q.put(("error", str(e)))
+                    # Pop the last user message so run_llm_with_tools can re-add it.
+                    chat = controller.get_chat_by_id(chat_id)
+                    if not chat or chat[-1].get("User") != "User":
+                        q.put(("error", "No user message found in chat"))
+                        return
+                    message = chat.pop()["Message"]
+                    controller.set_chat_by_id(chat_id, chat)
+
+                    turn_count = 0
+                    final_message = ""
+                    while message is not None:
+                        accumulated = ""
+                        last_cumulative = ""
+
+                        def on_stream(text: str):
+                            nonlocal accumulated, last_cumulative
+                            # LLM handlers send cumulative text (full response so far).
+                            # Compute the actual delta to send to the frontend.
+                            if text.startswith(last_cumulative):
+                                delta = text[len(last_cumulative):]
+                            else:
+                                # A tool follow-up resets the cumulative response.
+                                delta = text
+                            last_cumulative = text
+                            accumulated += delta
+                            if delta:
+                                q.put(("chunk", delta))
+
+                        def on_tool_result(tool_name: str, result):
+                            if result.requires_interaction and result.interaction_options:
+                                interaction_id = str(uuid.uuid4())[:8]
+                                options_data = [{"title": opt.title, "index": i} for i, opt in enumerate(result.interaction_options)]
+                                pending_interactions[interaction_id] = {
+                                    "options": result.interaction_options,
+                                    "event": threading.Event(),
+                                }
+                                q.put(("tool_interaction", {
+                                    "interaction_id": interaction_id,
+                                    "tool_name": tool_name,
+                                    "display_text": result.display_text,
+                                    "options": options_data,
+                                }))
+                                # Block until the user responds via POST /api/tools/interact.
+                                pending_interactions[interaction_id]["event"].wait()
+                                output = result.get_output() if hasattr(result, 'get_output') else str(result)
+                                del pending_interactions[interaction_id]
+                                q.put(("tool", {
+                                    "tool": tool_name,
+                                    "output": output,
+                                    "display_text": getattr(result, "display_text", None),
+                                }))
+                            else:
+                                output = result.get_output() if hasattr(result, 'get_output') else str(result)
+                                q.put(("tool", {
+                                    "tool": tool_name,
+                                    "output": output,
+                                    "display_text": getattr(result, "display_text", None),
+                                }))
+
+                        try:
+                            final_message = controller.run_llm_with_tools(
+                                message=message,
+                                chat_id=chat_id,
+                                on_message_callback=on_stream,
+                                on_tool_result_callback=on_tool_result,
+                                save_chat=True,
+                                force_tools_on_main_thread=True,
+                                stop_generation_event=stream_state["stop_event"],
+                                get_steering_messages=take_steering_messages,
+                            )
+                        except Exception as error:
+                            q.put(("error", str(error)))
+                            break
+
+                        turn_count += 1
+                        q.put(("turn_done", {"message": accumulated, "turn": turn_count}))
+                        if stream_state["stop_event"].is_set():
+                            break
+
+                        pending = take_next_turn()
+                        if pending is None:
+                            # Close under the same lock used by enqueue requests,
+                            # so a message cannot be accepted after the final drain.
+                            with active_streams_lock:
+                                with stream_state["condition"]:
+                                    pending = pop_pending()
+                                    if pending is None:
+                                        stream_state["accepting"] = False
+                                        if active_streams.get(chat_id) is stream_state:
+                                            active_streams.pop(chat_id, None)
+                            if pending is None:
+                                break
+                        message = pending.message
+
+                    close_stream()
+                    q.put(("finished", {"message": final_message, "turns": turn_count}))
                 finally:
+                    close_stream()
                     q.put(done_sentinel)
 
             def run_in_workspace():
@@ -2575,6 +2758,7 @@ class GUIAPIInterface(Interface):
                         run()
                 except Exception as error:
                     q.put(("error", str(error)))
+                    close_stream()
                     q.put(done_sentinel)
 
             thread = threading.Thread(target=run_in_workspace, daemon=True)

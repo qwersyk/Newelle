@@ -9,6 +9,17 @@ class ExtraSettings:
         result["type"] = "info"
         return result
 
+    @staticmethod
+    def InfoButtonSetting(
+        key: str, title: str, description: str, callback: Callable, label: str
+    ) -> dict:
+        """Show read-only information with an action button in the same row."""
+        result = ExtraSettings.InfoSetting(key, title, description)
+        result["type"] = "info_button"
+        result["callback"] = callback
+        result["label"] = label
+        return result
+
     @staticmethod 
     def Setting(key: str, title: str, description: str, default: object, folder: str|None = None, website: str|None = None, update_settings: bool = False, refresh: Callable|None = None, refresh_icon: str|None = None) -> dict:
         """

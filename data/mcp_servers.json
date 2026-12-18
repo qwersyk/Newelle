@@ -386,7 +386,7 @@
       "description": "Automate browser pages with Microsoft's official Playwright MCP server.",
       "logo_url": "https://playwright.dev/img/playwright-logo.svg",
       "setup": {
-        "instructions": "Node.js 18+ and npx must be installed. Newelle launches a fresh stdio process for tool calls, so persistent browser profiles and long-lived login sessions may be limited.",
+        "instructions": "Node.js 18+ and npx must be installed.",
         "help_url": "https://github.com/microsoft/playwright-mcp"
       },
       "server": {

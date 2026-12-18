@@ -595,10 +595,16 @@ class StableDiffusionCPPHandler(ImageGeneratorHandler):
                     pass
 
     def get_extra_settings(self) -> list:
-        settings = [ExtraSettings.InfoSetting(
-            "installed_backend_status", _("Installed built-in backend"),
-            get_local_backend_label(self),
-        )]
+        backend_installed = self._is_binary_installed()
+        settings = [
+            ExtraSettings.InfoButtonSetting(
+                "installed_backend_status",
+                _("Installed built-in backend"),
+                get_local_backend_label(self),
+                self.show_install_dialog,
+                label=_("Reinstall") if backend_installed else _("Install"),
+            )
+        ]
 
         # Sync special settings with the currently selected model. When the user
         # picks a library variant the VAE/LLM/CLIP/T5XXL/etc fields are filled
@@ -661,17 +667,7 @@ class StableDiffusionCPPHandler(ImageGeneratorHandler):
         )
 
         # Installation
-        if not self._is_binary_installed():
-            settings.append(
-                ExtraSettings.ButtonSetting(
-                    "install",
-                    _("Install StableDiffusionCPP"),
-                    _("Download prebuilt binaries or build from source with hardware acceleration"),
-                    self.show_install_dialog,
-                    label=_("Install"),
-                )
-            )
-        else:
+        if backend_installed:
             settings.append(
                 ExtraSettings.ToggleSetting(
                     "gpu_acceleration",
@@ -689,16 +685,6 @@ class StableDiffusionCPPHandler(ImageGeneratorHandler):
                         False,
                     )
                 )
-            settings.append(
-                ExtraSettings.ButtonSetting(
-                    "reinstall",
-                    _("Reinstall"),
-                    _("Rebuild or re-download stable-diffusion.cpp"),
-                    self.show_install_dialog,
-                    label=_("Reinstall"),
-                )
-            )
-
             # Server mode toggle (only if binary is installed)
             settings.append(
                 ExtraSettings.ToggleSetting(

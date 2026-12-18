@@ -42,6 +42,10 @@ class TelegramInterface(ChatInterface):
         self._error = None
         self._recipients: dict[str, dict] = {}
         self._recipients_lock = threading.Lock()
+        # chat_key -> messages received while a reply is running:
+        # {"steering": [(update, context, text)], "queued": [...]}
+        self._chat_runs: dict[str, dict] = {}
+        self._chat_runs_lock = threading.Lock()
 
     _MEDIA_BLOCK_RE = re.compile(
         r"```(image|video|file)\s*\n(.*?)```", re.IGNORECASE | re.DOTALL
@@ -79,6 +83,12 @@ class TelegramInterface(ChatInterface):
                 key="topic_mode",
                 title=_("Topic Mode for Groups"),
                 description=_("In groups with topics enabled, every topic is a separate assistant chat and /new creates a new topic. The bot must be an admin with the Manage Topics permission."),
+                default=False,
+            ),
+            ExtraSettings.ToggleSetting(
+                key="steer_by_default",
+                title=_("Steer by Default"),
+                description=_("Messages sent during a reply are added to it at the next model request, after a tool call, instead of being queued until the reply ends. /queue and /steer choose per message."),
                 default=False,
             ),
         ]
@@ -194,9 +204,69 @@ class TelegramInterface(ChatInterface):
             return "🤫 Silent mode enabled: only final answers are sent, without tool calls or intermediate messages."
         return "🔊 Silent mode disabled: tool calls and responses are streamed again."
 
+    def _steers_busy_messages(self) -> bool:
+        return bool(self.get_setting("steer_by_default", search_default=True, return_value=False))
+
+    def _start_chat_run(self, chat_key, item, steer) -> int | None:
+        """Claim *chat_key* for a reply, or keep *item* pending if one is running.
+
+        Returns None when the caller must process *item* now, otherwise the
+        number of pending messages.
+        """
+        with self._chat_runs_lock:
+            run = self._chat_runs.get(chat_key)
+            if run is None:
+                self._chat_runs[chat_key] = {"steering": [], "queued": []}
+                return None
+            run["steering" if steer else "queued"].append(item)
+            return len(run["steering"]) + len(run["queued"])
+
+    def _next_pending_message(self, chat_key):
+        """Return the next message to answer, releasing the chat when none is left.
+
+        Steering messages that arrived too late for the previous reply go first.
+        """
+        with self._chat_runs_lock:
+            run = self._chat_runs.get(chat_key)
+            if run is None:
+                return None
+            for kind in ("steering", "queued"):
+                if run[kind]:
+                    return run[kind].pop(0)
+            del self._chat_runs[chat_key]
+            return None
+
+    def _take_steering_messages(self, chat_key) -> list[str]:
+        with self._chat_runs_lock:
+            run = self._chat_runs.get(chat_key)
+            if run is None or not run["steering"]:
+                return []
+            messages = [text for _update, _context, text in run["steering"]]
+            run["steering"].clear()
+            return messages
+
+    def _clear_pending_messages(self, chat_key) -> int:
+        with self._chat_runs_lock:
+            run = self._chat_runs.get(chat_key)
+            if run is None:
+                return 0
+            count = len(run["steering"]) + len(run["queued"])
+            run["steering"].clear()
+            run["queued"].clear()
+            return count
+
+    def _cmd_stop(self, user_id, args):
+        discarded = self._clear_pending_messages(user_id)
+        text = ChatInterface._cmd_stop(self, user_id, args)
+        if discarded:
+            text += f"\n🗑️ Discarded {discarded} pending message(s)."
+        return text
+
     def _cmd_start(self, user_id, args):
         text = ChatInterface._cmd_start(self, user_id, args)
         text += "🤫 /silent [on|off] - Send only final answers, hiding tool calls\n"
+        text += "🧭 /steer <message> - Add a message to the reply being generated\n"
+        text += "📥 /queue <message> - Answer a message after the current reply\n"
         if self._is_topic_mode():
             text += "🧵 In groups with topics, every topic is a separate chat and /new creates a new topic\n"
         return text
@@ -205,6 +275,7 @@ class TelegramInterface(ChatInterface):
         **ChatInterface._BUILTIN_COMMANDS,
         "start": _cmd_start,
         "silent": _cmd_silent,
+        "stop": _cmd_stop,
     }
 
     def _run_async(self, coro):
@@ -611,6 +682,28 @@ class TelegramInterface(ChatInterface):
         async def stop_cmd(update: Update, context):
             await _reply(update, context, "stop", context.args)
 
+        async def _pending_cmd(update: Update, context, steer: bool):
+            chat_key = await _prepare(update)
+            if chat_key is None:
+                return
+            # Keep the message's own line breaks instead of context.args.
+            parts = (update.effective_message.text or "").split(None, 1)
+            text = parts[1].strip() if len(parts) > 1 else ""
+            if not text:
+                await _safe_send_message(
+                    context.bot, update.effective_chat.id,
+                    f"📋 Usage: /{'steer' if steer else 'queue'} <message>",
+                    message_thread_id=iface._thread_id(update.effective_message),
+                )
+                return
+            await _submit_user_message(update, context, chat_key, text, steer=steer)
+
+        async def steer_cmd(update: Update, context):
+            await _pending_cmd(update, context, True)
+
+        async def queue_cmd(update: Update, context):
+            await _pending_cmd(update, context, False)
+
         async def models_cmd(update: Update, context):
             await _reply(update, context, "models", context.args)
 
@@ -698,7 +791,7 @@ class TelegramInterface(ChatInterface):
                 )
                 return
 
-            await _process_user_message(update, context, chat_key, text)
+            await _submit_user_message(update, context, chat_key, text)
 
         async def handle_voice_message(update: Update, context):
             user_id = await _prepare(update)
@@ -738,7 +831,7 @@ class TelegramInterface(ChatInterface):
                     await update.message.reply_text("🎤 Could not transcribe the voice message.")
                     return
                 await update.message.reply_text(f"🎤 You said: {transcribed}")
-                await _process_user_message(update, context, user_id, transcribed)
+                await _submit_user_message(update, context, user_id, transcribed)
             except Exception as e:
                 await update.message.reply_text(f"🎤 Transcription error: {e}")
             finally:
@@ -764,7 +857,7 @@ class TelegramInterface(ChatInterface):
                     img_data = base64.b64encode(f.read()).decode("utf-8")
                 caption = update.message.caption or "What do you see in this image?"
                 user_text = f"```image\ndata:image/jpeg;base64,{img_data}\n```\n{caption}"
-                await _process_user_message(update, context, user_id, user_text)
+                await _submit_user_message(update, context, user_id, user_text)
             except Exception as e:
                 await update.message.reply_text(f"🖼️ Error processing image: {e}")
             finally:
@@ -807,6 +900,38 @@ class TelegramInterface(ChatInterface):
                     print(f"Tool callback error: {e}")
 
             threading.Thread(target=_run_callback, daemon=True).start()
+
+        # ---- pending messages: queue or steer ------------------------- #
+
+        async def _submit_user_message(update: Update, context, chat_key: str, text: str, steer=None):
+            """Answer *text*, or keep it pending while this chat has a reply running."""
+            if steer is None:
+                steer = iface._steers_busy_messages()
+            item = (update, context, text)
+            pending = iface._start_chat_run(chat_key, item, steer)
+            if pending is not None:
+                if steer:
+                    notice = "🧭 Steering: the message will be added to the current reply at the next model request."
+                else:
+                    notice = f"📥 Queued: the message will be answered after the current reply ({pending} pending)."
+                await _safe_send_message(
+                    context.bot, update.effective_chat.id, notice,
+                    message_thread_id=iface._thread_id(update.effective_message),
+                )
+                return
+            try:
+                while item is not None:
+                    item_update, item_context, item_text = item
+                    try:
+                        await _process_user_message(item_update, item_context, chat_key, item_text)
+                    except Exception as e:
+                        print(f"Telegram message error: {e}")
+                    item = iface._next_pending_message(chat_key)
+            finally:
+                if item is not None:
+                    # Cancelled: release the chat so later messages are answered.
+                    with iface._chat_runs_lock:
+                        iface._chat_runs.pop(chat_key, None)
 
         # ---- streaming message processor ------------------------------ #
 
@@ -851,6 +976,7 @@ class TelegramInterface(ChatInterface):
                     iface.process_message(
                         user_id, text, on_chunk=on_chunk, on_tool_event=on_tool_event,
                         stop_event=stop_event,
+                        get_steering_messages=lambda: iface._take_steering_messages(user_id),
                     )
                     event_q.put(("done", None))
                 except Exception as e:
@@ -995,6 +1121,8 @@ class TelegramInterface(ChatInterface):
         app.add_handler(CommandHandler("new", new_cmd))
         app.add_handler(CommandHandler("silent", silent_cmd))
         app.add_handler(CommandHandler("stop", stop_cmd))
+        app.add_handler(CommandHandler("steer", steer_cmd))
+        app.add_handler(CommandHandler("queue", queue_cmd))
         app.add_handler(CommandHandler("models", models_cmd))
         app.add_handler(CommandHandler("model", model_cmd))
         app.add_handler(CommandHandler("profile", profile_cmd))

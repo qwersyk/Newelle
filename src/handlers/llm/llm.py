@@ -121,6 +121,10 @@ class LLMHandler(Handler):
     history = []
     prompts = []
     schema_key = "llm-settings"
+    supports_native_tool_calling = False
+
+    def uses_native_tool_calling(self) -> bool:
+        return self.supports_native_tool_calling and bool(self.get_setting("native_tool_calling", False, True))
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)

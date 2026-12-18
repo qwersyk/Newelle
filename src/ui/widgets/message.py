@@ -10,6 +10,7 @@ import socket
 from gi.repository import Gtk, GLib, Pango, Gio, Gdk
 
 from ...utility.message_chunk import get_message_chunks, MessageChunk, normalize_tool_arguments, replace_inline_latex
+from ...utility import VOID_TOOL_RESULT_PLACEHOLDER
 from ...utility.source_attribution import CitationSource, extract_source_section
 from ...utility.strings import markwon_to_pango, remove_thinking_blocks, simple_markdown_to_pango, quote_string, add_S_to_sudo
 from ...utility.system import get_spawn_command, open_in_external_terminal
@@ -30,7 +31,7 @@ from .barchart import BarChartBox
 from .markuptextview import MarkupTextView
 from .tool import ToolWidget, ToolCallSlot, ToolCallsGroupWidget
 from .sources import SourceChip, SourcesButton
-from ...tools import ToolResult
+from ...tools import CALL_TOOL, TOOL_SEARCH, ToolResult
 from ...ui import apply_css_to_widget, append_image_codeblock
 
 
@@ -51,6 +52,7 @@ class Message(Gtk.Box):
         self.id_message = id_message
         self.chunk_uuid = chunk_uuid if chunk_uuid else (uuid.uuid4().int if not restore else 0)
         self.restore = restore
+        self.native_tool_scope = None
         self.thinking_widget = None
         self.pending_execution_copyboxes = set()
         self.citation_sources = []
@@ -76,6 +78,7 @@ class Message(Gtk.Box):
             "editable": True,
             "has_terminal_command": False,
             "running_threads": [],
+            "pending_executions": [],
             "tool_call_counter": 0,
             "should_continue": False,
         }
@@ -572,7 +575,8 @@ class Message(Gtk.Box):
                 and isinstance(new_chunk, MessageChunk)
                 and new_chunk.type == "tool_call"
                 and widget.active
-                and widget.tool_name == new_chunk.tool_name
+                and widget.chunk.tool_name == new_chunk.tool_name
+                and (self.native_tool_scope is None or not isinstance(widget.widget, CopyBox))
             )
         return False
 
@@ -1244,13 +1248,24 @@ class Message(Gtk.Box):
             box.append(copybox)
 
     def _process_tool_call(self, chunk, box, state, restore, msg_uuid):
-        tool_name = chunk.tool_name
-        tool = self.controller.tools.get_tool(tool_name)
+        wire_name = chunk.tool_name
+        arguments = chunk.tool_args
+        tool_name = wire_name
+        native_display = self.native_tool_scope is not None or self.streaming or restore
+        if wire_name == CALL_TOOL and native_display:
+            target = arguments.get("tool_name")
+            if isinstance(target, str):
+                tool_name = target
+        tool = self.controller.tools.get_tool(tool_name) if isinstance(tool_name, str) else None
+        tool_title = tool.title if tool else (_("Tool Search") if wire_name == TOOL_SEARCH else tool_name)
+        deferred_slot = self.native_tool_scope is not None or (
+            wire_name in (CALL_TOOL, TOOL_SEARCH) and (restore or self.streaming)
+        )
         state["id_message"] += 1
         if not restore: self.controller.msgid = state["id_message"]
 
         group = self._get_tool_group()
-        if tool is None:
+        if tool is None and not deferred_slot:
             placeholder = self._create_copybox(chunk.text, "tool_call")
             slot = group.register_call(
                 tool_name,
@@ -1274,20 +1289,20 @@ class Message(Gtk.Box):
         elif not restore:
             tool_uuid = str(uuid.uuid4())[:8]
         else:
-            tool_uuid = self.controller.get_tool_call_uuid(self._get_chat_tab().chat_id, state["id_message"], tool_name, tool_call_id)
+            tool_uuid = self.controller.get_tool_call_uuid(self._get_chat_tab().chat_id, state["id_message"], wire_name, tool_call_id)
 
         state["has_terminal_command"] = True
         self.controller.current_tool_uuid = tool_uuid
 
         slot = None
         try:
-            placeholder = ToolWidget(tool.name, chunk.text)
+            placeholder = ToolWidget(tool_name, chunk.text)
             slot = group.register_call(
-                tool.name,
-                tool.title,
+                tool_name,
+                tool_title,
                 chunk,
                 placeholder,
-                tool_icon_name=tool.icon_name,
+                tool_icon_name=tool.icon_name if tool else None,
             )
             slot.message_id = self.id_message
             slot._compact_order = (self.id_message, slot.entry_id)
@@ -1352,6 +1367,7 @@ class Message(Gtk.Box):
         chat_id = chat_tab.chat_id
         placeholder = slot.widget
         group = slot.group if slot is not None else None
+        wire_name = slot.chunk.tool_name
         state["has_terminal_command"] = True
         self.controller.msgid = state["id_message"]
 
@@ -1359,6 +1375,8 @@ class Message(Gtk.Box):
             return slot.group if slot is not None else group
 
         def run_tool():
+            effective_tool = tool
+            fallback_schema = None
             try:
                 if state.get("cancelled", False) or (slot is not None and not slot.active):
                     return
@@ -1382,17 +1400,47 @@ class Message(Gtk.Box):
                     active_group.set_slot_state(slot, "running")
 
                 tool_failed = False
+                has_provider_id = bool(getattr(chunk, "tool_id", ""))
+                response_index = (
+                    self.id_message + 1 if has_provider_id or wire_name == CALL_TOOL
+                    else state["id_message"]
+                )
+                reply_from_console = self.controller.get_tool_response(
+                    chat_id, response_index, wire_name, tool_uuid,
+                    strict=has_provider_id or wire_name == CALL_TOOL,
+                ) if restore else None
                 if restore:
                     try:
+                        if wire_name == CALL_TOOL:
+                            target = self.controller.get_effective_tool_name(chat_id, response_index, tool_uuid)
+                            effective_tool = self.controller.tools.get_tool(target) if target else None
+                            args = normalize_tool_arguments(args.get("arguments"))
                         # Merge into a dict first: the model must never be able to
                         # override (or collide with) the framework-injected ids.
                         tool_kwargs = {**args, "msg_uuid": msg_uuid, "tool_uuid": tool_uuid, "chat_id": chat_id}
-                        result = tool.restore(**tool_kwargs)
+                        result = effective_tool.restore(**tool_kwargs) if effective_tool else None
+                    except Exception as e:
+                        tool_failed = True
+                        result = ToolResult()
+                        result.set_output(f"Error: {e}")
+                elif self.native_tool_scope is not None:
+                    try:
+                        effective_tool = None
+                        fallback_schema = self.native_tool_scope.fallback_schema(wire_name, args)
+                        effective_tool, args = self.native_tool_scope.resolve(
+                            wire_name, args, fallback_schema=fallback_schema
+                        )
+                        if current_group() is not None:
+                            current_group().set_slot_tool(slot, effective_tool)
+                        tool_kwargs = {**args, "msg_uuid": msg_uuid, "tool_uuid": tool_uuid, "chat_id": chat_id}
+                        result = effective_tool.execute(**tool_kwargs)
                     except Exception as e:
                         tool_failed = True
                         result = ToolResult()
                         result.set_output(f"Error: {e}")
                 else:
+                    if effective_tool is None or effective_tool.name != wire_name:
+                        raise ValueError(f"Tool '{wire_name}' is not available")
                     # Lazy loading guard: if a lazy tool is called before its
                     # schema was fetched, hand back the schema instead of running
                     # it with guessed arguments. The main GUI path rebuilds the
@@ -1433,7 +1481,7 @@ class Message(Gtk.Box):
                                     app = Gio.Application.get_default()
                                     if app:
                                         notification = Gio.Notification.new("Action Required")
-                                        notification.set_body(f"The tool '{tool.name}' requires your interaction.")
+                                        notification.set_body(f"The tool '{slot.tool_name}' requires your interaction.")
                                         app.send_notification("tool-interaction", notification)
                             except Exception as e:
                                 print(f"Failed to send notification: {e}")
@@ -1484,9 +1532,6 @@ class Message(Gtk.Box):
                     if requires_interaction:
                         self._reveal_interaction_request()
 
-                reply_from_console = self.controller.get_tool_response(
-                    chat_id, state["id_message"], tool.name, tool_uuid
-                )
                 def get_response(reply_from_console):
                     if state.get("cancelled", False):
                         return
@@ -1507,7 +1552,7 @@ class Message(Gtk.Box):
                     else:
                         code = (True, reply_from_console)
                         context_messages = self.controller.get_tool_context_messages(
-                            chat_id, state["id_message"], tool.name, tool_uuid
+                            chat_id, response_index, wire_name, tool_uuid
                         )
 
                     def apply_response():
@@ -1515,17 +1560,30 @@ class Message(Gtk.Box):
                         # A worker that finished late must not restore the tail.
                         if state.get("cancelled", False) or result.is_cancelled:
                             return GLib.SOURCE_REMOVE
-                        if not restore and (code[1] is not None or context_messages):
-                            self.state["should_continue"] = True
-                            console_output = code[1] or "Tool returned additional context."
-                            formatted = f"[Tool: {tool.name}, ID: {tool_uuid}]\n{console_output}"
+                        has_output = code[1] is not None or bool(context_messages)
+                        resolved_wrapper = wire_name == CALL_TOOL and effective_tool is not None
+                        if not restore and (has_output or resolved_wrapper):
+                            if has_output or fallback_schema is not None:
+                                self.state["should_continue"] = True
+                            console_output = code[1]
+                            if console_output is None:
+                                console_output = (
+                                    "Tool returned additional context." if context_messages
+                                    else VOID_TOOL_RESULT_PLACEHOLDER
+                                )
+                            if fallback_schema is not None:
+                                console_output = self.native_tool_scope.format_output(console_output, fallback_schema)
+                            formatted = f"[Tool: {wire_name}, ID: {tool_uuid}]\n{console_output}"
+                            entry = {
+                                "User": "Console",
+                                "Message": formatted,
+                                "ToolContextMessages": context_messages,
+                            }
+                            if effective_tool is not None and effective_tool.name != wire_name:
+                                entry["EffectiveTool"] = effective_tool.name
                             self.controller.append_chat_message(
                                 chat_id,
-                                {
-                                    "User": "Console",
-                                    "Message": formatted,
-                                    "ToolContextMessages": context_messages,
-                                },
+                                entry,
                             )
                             for context_message in context_messages:
                                 self.controller.append_chat_message(
@@ -1551,7 +1609,7 @@ class Message(Gtk.Box):
                 error_text = f"Error: {e}"
                 if not restore:
                     state["should_continue"] = True
-                    formatted = f"[Tool: {tool.name}, ID: {tool_uuid}]\n{error_text}"
+                    formatted = f"[Tool: {wire_name}, ID: {tool_uuid}]\n{error_text}"
                     self.controller.append_chat_message(
                         chat_id,
                         {"User": "Console", "Message": formatted},

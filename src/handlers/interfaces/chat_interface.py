@@ -119,13 +119,16 @@ class ChatInterface(Interface):
     #               LLM / tool-aware blocking execution                    #
     # ------------------------------------------------------------------ #
 
-    def process_message(self, user_id, text, *, on_chunk=None, on_tool_event=None, stop_event=None) -> str:
+    def process_message(self, user_id, text, *, on_chunk=None, on_tool_event=None, stop_event=None,
+                        get_steering_messages=None) -> str:
         with self.controller.workspace_request():
             return self._process_message(
-                user_id, text, on_chunk=on_chunk, on_tool_event=on_tool_event, stop_event=stop_event
+                user_id, text, on_chunk=on_chunk, on_tool_event=on_tool_event, stop_event=stop_event,
+                get_steering_messages=get_steering_messages,
             )
 
-    def _process_message(self, user_id, text, *, on_chunk=None, on_tool_event=None, stop_event=None) -> str:
+    def _process_message(self, user_id, text, *, on_chunk=None, on_tool_event=None, stop_event=None,
+                         get_steering_messages=None) -> str:
         """Run *text* through ``run_llm_with_tools`` and return the final response.
 
         This method is **blocking** – call it from a worker thread.
@@ -141,6 +144,9 @@ class ChatInterface(Interface):
                             that can later be resolved with
                             :meth:`resolve_pending_interaction`.
             stop_event:     Optional event set by :meth:`stop_generation`.
+            get_steering_messages: Optional ``() -> list[str]`` polled before
+                            each follow-up model request; returned messages
+                            are added to the running response as user messages.
         """
         user_id = str(user_id)
         chat_id = self.get_or_create_chat(user_id)
@@ -224,6 +230,7 @@ class ChatInterface(Interface):
                 save_chat=True,
                 force_tools_on_main_thread=True,
                 stop_generation_event=stop_event,
+                get_steering_messages=get_steering_messages,
             )
         finally:
             with self._active_runs_lock:

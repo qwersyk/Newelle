@@ -274,12 +274,21 @@ class Settings(Adw.Window):
                            Gio.SettingsBindFlags.DEFAULT)
         self.wakeword_row.add_action(wakeword_enabled)
 
-        voice_mode_row = Adw.SwitchRow(
+        voice_mode_row = Adw.ComboRow(
             title=_("Open voice pill"),
             subtitle=_("Say the wakeword, then speak your request when the voice pill opens"),
         )
-        self.settings.bind("wakeword-voice-mode", voice_mode_row, "active",
-                           Gio.SettingsBindFlags.DEFAULT)
+        voice_pill_options = (
+            (_("Never"), "never"),
+            (_("When Unfocused"), "when-unfocused"),
+            (_("Always"), "always"),
+        )
+        voice_pill_helper = ComboRowHelper(
+            voice_mode_row, voice_pill_options, self.settings.get_string("wakeword-voice-pill")
+        )
+        voice_pill_helper.connect(
+            "changed", lambda _helper, value: self.settings.set_string("wakeword-voice-pill", value)
+        )
         self.wakeword_row.add_row(voice_mode_row)
 
         self.wakeword_row.add_row(self._voice_message_action_row(
@@ -295,6 +304,14 @@ class Settings(Adw.Window):
         self.settings.bind("wakeword-stop-tts", stop_tts_row, "active",
                            Gio.SettingsBindFlags.DEFAULT)
         self.wakeword_row.add_row(stop_tts_row)
+
+        feedback_sound_row = Adw.SwitchRow(
+            title=_("Listening Sound"),
+            subtitle=_("Play a sound when only the wakeword is said and Newelle waits for the request"),
+        )
+        self.settings.bind("wakeword-feedback-sound", feedback_sound_row, "active",
+                           Gio.SettingsBindFlags.DEFAULT)
+        self.wakeword_row.add_row(feedback_sound_row)
 
         # Wakeword mode toggle group
         mode_row = Adw.ActionRow(title=_('Detection Method'), subtitle=_("Choose wakeword detection method"))
@@ -3050,7 +3067,7 @@ class Settings(Adw.Window):
             return 0
         count = 0
         for tool in mcp_handler.tools:
-            info = mcp_handler.tools_dict.get(tool.name, {})
+            info = mcp_handler._tool_server(tool)
             if mcp_handler._get_server_identifier(info) == identifier:
                 count += 1
         return count
@@ -3066,16 +3083,7 @@ class Settings(Adw.Window):
                 GLib.idle_add(spinner.stop)
                 GLib.idle_add(btn.set_sensitive, True)
                 return
-            # Remove old tools for this server
-            mcp_handler.tools = [
-                t for t in mcp_handler.tools
-                if mcp_handler._get_server_identifier(mcp_handler.tools_dict.get(t.name, {})) != identifier
-            ]
-            mcp_handler.tools_dict = {
-                k: v for k, v in mcp_handler.tools_dict.items()
-                if mcp_handler._get_server_identifier(v) != identifier
-            }
-            # Re-fetch for the matching server
+            # Replace the tools of the matching server
             for server in mcp_handler.mcp_servers:
                 server_info = mcp_handler._get_server_info(server)
                 if mcp_handler._get_server_identifier(server_info) == identifier:
@@ -3092,11 +3100,10 @@ class Settings(Adw.Window):
                                 server_info=server_info,
                                 client_id=server_info.get("client_id")
                             )
-                        mcp_handler.tools.extend(tools)
-                        for tool in tools:
-                            mcp_handler.tools_dict[tool.name] = server_info
                     except Exception as e:
                         print(f"Refresh error for {identifier}: {e}")
+                        tools = []
+                    mcp_handler._set_server_tools(server_info, tools)
                     break
             mcp_handler._save_cache()
             if hasattr(mcp_handler, "ui_controller"):
@@ -3121,24 +3128,16 @@ class Settings(Adw.Window):
             if success:
                 mcp_handler = self.controller.get_mcp_integration()
                 if mcp_handler:
-                    mcp_handler.tools = [
-                        t for t in mcp_handler.tools
-                        if mcp_handler._get_server_identifier(mcp_handler.tools_dict.get(t.name, {})) != identifier
-                    ]
-                    mcp_handler.tools_dict = {
-                        k: v for k, v in mcp_handler.tools_dict.items()
-                        if mcp_handler._get_server_identifier(v) != identifier
-                    }
+                    # Replace the tools of the re-authenticated server
                     for server in mcp_handler.mcp_servers:
                         server_info = mcp_handler._get_server_info(server)
                         if mcp_handler._get_server_identifier(server_info) == identifier:
                             try:
                                 tools = mcp_handler.sync_get_tools(url, server_info=server_info)
-                                mcp_handler.tools.extend(tools)
-                                for tool in tools:
-                                    mcp_handler.tools_dict[tool.name] = server_info
                             except Exception as e:
                                 print(f"Re-auth refresh error: {e}")
+                                tools = []
+                            mcp_handler._set_server_tools(server_info, tools)
                             break
                     mcp_handler._save_cache()
                     if hasattr(mcp_handler, "ui_controller"):

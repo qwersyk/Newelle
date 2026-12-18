@@ -30,7 +30,7 @@ class PresentationWindow(Adw.Window):
         self.next = Gtk.Button(opacity=1, icon_name="right-large-symbolic", valign=Gtk.Align.CENTER,margin_start=12, margin_end=12, css_classes=["circular", "suggested-action"])
         # Carousel
         contentbox = Gtk.Box()
-        carousel = Adw.Carousel(hexpand=True, vexpand=True, allow_long_swipes=True, allow_scroll_wheel=True, interactive=True, allow_mouse_drag=False)
+        carousel = Adw.Carousel(hexpand=True, vexpand=True, allow_long_swipes=True, allow_scroll_wheel=False, interactive=True, allow_mouse_drag=False)
         indicator.set_carousel(carousel)
         # Content
         contentbox.append(self.previous)

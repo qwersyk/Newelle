@@ -177,10 +177,13 @@ class LlamaCPPHandler(LlamaCPPInstallerMixin, OpenAIHandler):
     def get_extra_settings(self) -> list:
         custom_model_list = self.get_custom_model_list()
         mmproj_list = self.get_mmproj_list()
+        backend_installed = self.is_gpu_installed()
         settings =  [
-                ExtraSettings.InfoSetting(
+                ExtraSettings.InfoButtonSetting(
                     "installed_backend_status", _("Installed built-in backend"),
                     get_local_backend_label(self),
+                    self.show_install_dialog,
+                    label=_("Reinstall") if backend_installed else _("Install"),
                 ),
                 ExtraSettings.ComboSetting("model", _("Model"), _("Model to use"), self.get_custom_model_list(), 
                 custom_model_list[0][1] if len(custom_model_list) > 0 else "", 
@@ -217,11 +220,7 @@ class LlamaCPPHandler(LlamaCPPInstallerMixin, OpenAIHandler):
             )
         )
 
-        if not self.is_gpu_installed():
-            settings.append(
-                ExtraSettings.ButtonSetting("install", _("Install LlamaCPP (Hardware Acceleration)"), _("Build llama.cpp with hardware acceleration"), self.show_install_dialog, label=_("Install"))
-            )
-        else:
+        if backend_installed:
             settings.extend([
                 ExtraSettings.ToggleSetting("gpu_acceleration", _("Hardware Acceleration"), _("Enable hardware acceleration"), False),
             ])
@@ -229,9 +228,6 @@ class LlamaCPPHandler(LlamaCPPInstallerMixin, OpenAIHandler):
                 settings.append(
                     ExtraSettings.ToggleSetting("use_system_server", _("Use System llama-server"), _("Use system-installed llama-server instead of built-in (requires llama-server on host and sandbox escape)"), False)
                 )
-            settings.append(
-                ExtraSettings.ButtonSetting("reinstall", _("Reinstall"), _("Rebuild llama.cpp"), self.show_install_dialog, label=_("Reinstall"))
-            )
         extra_settings = self.build_extra_settings("LlamaCPP", False, True, False, True, False, None, None, False, False, True)
         extra_settings.extend([
             ExtraSettings.SpinSetting("ctx", _("Context Size"), _("Context size to use, 0 = load from model"), default=0, min=0, max=1200000, page=1024, step=512),

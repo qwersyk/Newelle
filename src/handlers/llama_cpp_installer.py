@@ -25,6 +25,7 @@ LLAMA_BACKEND_LABELS = {
 
 class _LlamaReleaseDiscovery:
     RELEASE_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
+    CUDA_LIBRARIES_PREFIX = "cudart-"
     CUDA_RELEASES = (
         (
             "ai-dock",
@@ -105,7 +106,7 @@ class _LlamaReleaseDiscovery:
         return available
 
     def _matches_asset(self, name, arch, third_party=False):
-        if not name.endswith(".tar.gz"):
+        if not name.endswith(".tar.gz") or name.startswith(self.CUDA_LIBRARIES_PREFIX):
             return False
         if not third_party and "-bin-ubuntu-" not in name:
             return False
@@ -114,8 +115,8 @@ class _LlamaReleaseDiscovery:
 
     def _release_assets(self, release, arch, source="official"):
         available = []
-        for asset in release.get("assets", []):
-            name = asset["name"]
+        assets = {asset["name"]: asset for asset in release.get("assets", [])}
+        for name, asset in assets.items():
             if not self._matches_asset(name, arch, source != "official"):
                 continue
             backend = next(
@@ -131,18 +132,28 @@ class _LlamaReleaseDiscovery:
             if backend == "sycl":
                 backend = "sycl-fp16" if "fp16" in name.lower() else "sycl-fp32"
             cuda = re.search(r"cuda[-_.]?(\d+)\.(\d+)", name.lower())
-            available.append(
-                {
-                    "name": name,
-                    "url": asset["browser_download_url"],
-                    "size": asset.get("size", 0),
-                    "backend": backend,
-                    "cuda_version": float(f"{cuda[1]}.{cuda[2]}") if cuda else None,
-                    "tag": release.get("tag_name", "unknown"),
-                    "source": source,
-                }
-            )
+            runtime = {
+                **self._archive_info(asset),
+                "backend": backend,
+                "cuda_version": float(f"{cuda[1]}.{cuda[2]}") if cuda else None,
+                "tag": release.get("tag_name", "unknown"),
+                "source": source,
+            }
+            if backend == "cuda":
+                # Upstream ships the CUDA libraries separately for this exact build.
+                libraries = assets.get(self.CUDA_LIBRARIES_PREFIX + name)
+                if libraries is not None:
+                    runtime["extra_archives"] = [self._archive_info(libraries)]
+            available.append(runtime)
         return available
+
+    @staticmethod
+    def _archive_info(asset):
+        return {
+            "name": asset["name"],
+            "url": asset["browser_download_url"],
+            "size": asset.get("size", 0),
+        }
 
 
 def fetch_llama_cpp_releases():

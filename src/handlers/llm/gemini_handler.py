@@ -13,6 +13,7 @@ from ...utility.pip import find_module
 from ...utility.system import open_website
 from ...utility import extract_tools_from_prompts, VOID_TOOL_RESULT_PLACEHOLDER
 from ...handlers import ExtraSettings, ErrorSeverity
+from ...tools import CALL_TOOL
 
 
 def balance_gemini_native_tool_responses(contents: list) -> list:
@@ -32,44 +33,54 @@ def balance_gemini_native_tool_responses(contents: list) -> list:
             i += 1
             continue
         parts = list(getattr(c, "parts", None) or [])
-        fc_names = []
+        calls = []
         for p in parts:
             fc = getattr(p, "function_call", None)
             if fc is not None:
                 n = getattr(fc, "name", None)
                 if n:
-                    fc_names.append(str(n))
-        if not fc_names:
+                    calls.append((str(n), getattr(fc, "id", None)))
+        if not calls:
             i += 1
             continue
         if i + 1 < len(result) and getattr(result[i + 1], "role", None) == "user":
-            u = result[i + 1]
-            uparts = list(getattr(u, "parts", None) or [])
+            # Parallel tools can emit context messages between their results.
+            # Collect the responses in the call order before the extra context.
+            end = i + 1
+            uparts = []
+            while end < len(result) and getattr(result[end], "role", None) == "user":
+                uparts.extend(getattr(result[end], "parts", None) or [])
+                end += 1
             matched = [False] * len(uparts)
-            filler = []
-            for fname in fc_names:
+            responses = []
+            for fname, call_id in calls:
                 found = None
                 for pi, p in enumerate(uparts):
                     if matched[pi]:
                         continue
                     fr = getattr(p, "function_response", None)
-                    if fr is not None and str(getattr(fr, "name", None) or "") == fname:
+                    if fr is not None and (
+                        getattr(fr, "id", None) == call_id if call_id else fr.name == fname
+                    ):
                         found = pi
                         break
                 if found is not None:
                     matched[found] = True
+                    responses.append(uparts[found])
                 else:
-                    filler.append(
+                    responses.append(
                         types.Part.from_function_response(
-                            name=fname, response={"result": VOID_TOOL_RESULT_PLACEHOLDER}
+                            name=fname, id=call_id, response={"result": VOID_TOOL_RESULT_PLACEHOLDER}
                         )
                     )
-            if filler:
-                result[i + 1] = types.Content(role="user", parts=filler + uparts)
+            result[i + 1:end] = [types.Content(
+                role="user",
+                parts=responses + [part for index, part in enumerate(uparts) if not matched[index]],
+            )]
         else:
             filler = [
-                types.Part.from_function_response(name=n, response={"result": VOID_TOOL_RESULT_PLACEHOLDER})
-                for n in fc_names
+                types.Part.from_function_response(name=name, id=call_id, response={"result": VOID_TOOL_RESULT_PLACEHOLDER})
+                for name, call_id in calls
             ]
             result.insert(i + 1, types.Content(role="user", parts=filler))
             i += 1
@@ -78,6 +89,7 @@ def balance_gemini_native_tool_responses(contents: list) -> list:
 
 
 class GeminiHandler(LLMHandler):
+    supports_native_tool_calling = True
     key = "gemini"
     
     """
@@ -330,6 +342,12 @@ class GeminiHandler(LLMHandler):
         for tool in tools_list:
             fn = tool.get("function", {})
             params = fn.get("parameters", {})
+            if fn.get("name") == CALL_TOOL and fn.get("strict") is False:
+                # The generic arguments object must accept arbitrary keys.
+                declarations.append(types.FunctionDeclaration(
+                    name=CALL_TOOL, description=fn["description"], parameters_json_schema=params
+                ))
+                continue
             sanitized = self._sanitize_schema(params) if params else None
             if sanitized and sanitized.get("type") == "object" and not sanitized.get("properties"):
                 sanitized = None
@@ -354,18 +372,10 @@ class GeminiHandler(LLMHandler):
         for message in history:
             if message["User"] == "Console":
                 last_turn = result[-1] if result else None
-                can_attach_response = False
-                if last_turn is not None:
-                    if getattr(last_turn, "role", None) == "model":
-                        can_attach_response = any(
-                            getattr(p, "function_call", None) is not None
-                            for p in getattr(last_turn, "parts", [])
-                        )
-                    elif getattr(last_turn, "role", None) == "user":
-                        can_attach_response = any(
-                            getattr(p, "function_response", None) is not None
-                            for p in getattr(last_turn, "parts", [])
-                        )
+                previous = next((turn for turn in reversed(result) if turn.role == "model"), None)
+                can_attach_response = previous is not None and any(
+                    getattr(p, "function_call", None) is not None for p in previous.parts
+                )
 
                 if native_tool_calling and can_attach_response:
                     # Try to parse [Tool: <name>, ID: <id>]\n<result>
@@ -373,8 +383,17 @@ class GeminiHandler(LLMHandler):
                     if match:
                         tool_name = match.group(1).strip()
                         tool_result = match.group(3)
+                        # Older Gemini calls have no provider ID. In that case
+                        # Newelle's Console ID is only for local history.
+                        call_id = match.group(2).strip()
+                        if not any(
+                            getattr(getattr(part, "function_call", None), "id", None) == call_id
+                            for part in (previous.parts if previous else [])
+                        ):
+                            call_id = None
                         fr_part = types.Part.from_function_response(
                             name=tool_name,
+                            id=call_id,
                             response={"result": tool_result}
                         )
                         if last_turn is not None and getattr(last_turn, "role", None) == "user":
@@ -428,7 +447,7 @@ class GeminiHandler(LLMHandler):
                                         sig_bytes = sig_data.encode("utf-8")
                             if sig_bytes and first_sig_bytes is None:
                                 first_sig_bytes = sig_bytes
-                            parsed_blocks.append((tool_name, tool_args, sig_bytes))
+                            parsed_blocks.append((tool_name, tool_args, sig_bytes, tool_data.get("id")))
                         except Exception:
                             pass
 
@@ -439,11 +458,12 @@ class GeminiHandler(LLMHandler):
                         has_invalid_missing_sig = True
 
                     if not has_invalid_missing_sig:
-                        for tool_name, tool_args, sig_bytes in parsed_blocks:
+                        for tool_name, tool_args, sig_bytes, call_id in parsed_blocks:
                             effective_sig = sig_bytes or first_sig_bytes
                             fc_part = types.Part(
                                 function_call=types.FunctionCall(
                                     name=tool_name,
+                                    id=call_id,
                                     args=tool_args if isinstance(tool_args, dict) else {},
                                 ),
                                 thought_signature=effective_sig,
@@ -588,7 +608,8 @@ class GeminiHandler(LLMHandler):
         if gemini_tools is not None:
             generate_content_config.tools = [gemini_tools]
 
-        history.append({"User": "User", "Message": prompt}) 
+        role = "Console" if native_tool_calling and prompt.startswith("[Tool:") else "User"
+        history.append({"User": role, "Message": prompt})
         if append_instructions is not None:
             history.insert(0,{"User": "User", "Message": append_instructions})
         converted_history = self.__convert_history(history, native_tool_calling=native_tool_calling)
@@ -672,8 +693,9 @@ class GeminiHandler(LLMHandler):
                         "tool": fc.name,
                         "arguments": dict(fc.args) if fc.args else {},
                     }
-                    if getattr(fc, "id", None):
-                        tool_call_dict["id"] = fc.id
+                    # Some Gemini models omit IDs. Repeated calls to the
+                    # same wrapper still need distinct IDs in local history.
+                    tool_call_dict["id"] = getattr(fc, "id", None) or f"call_{uuid.uuid4().hex}"
                     if sig is not None:
                         if isinstance(sig, (bytes, bytearray, memoryview)):
                             tool_call_dict["thought_signature"] = base64.b64encode(bytes(sig)).decode("ascii")

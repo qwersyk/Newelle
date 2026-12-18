@@ -74,8 +74,16 @@ class ExtraSettingsBuilder:
         handler: Handler,
         constants: dict[str, Any],
     ) -> Adw.ExpanderRow | Adw.ActionRow | Adw.ComboRow | None:
-        if setting["type"] == "info":
+        if setting["type"] in ("info", "info_button"):
             row = Adw.ActionRow(title=setting["title"], subtitle=setting["description"])
+            if setting["type"] == "info_button":
+                button = Gtk.Button(
+                    valign=Gtk.Align.CENTER,
+                    name=setting["key"],
+                    label=setting["label"],
+                )
+                button.connect("clicked", setting["callback"])
+                row.add_suffix(button)
         elif setting["type"] == "entry":
             row = Adw.ActionRow(title=setting["title"], subtitle=setting["description"])
             value = str(handler.get_setting(setting["key"]))

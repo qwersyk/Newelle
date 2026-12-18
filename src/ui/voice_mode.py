@@ -27,6 +27,7 @@ from ..utility.system import (
     is_flatpak,
 )
 from ..utility.vad import VoiceActivityDetector
+from ..utility.live_transcription import LiveTranscription
 
 try:
     gi.require_version("Gtk4LayerShell", "1.0")
@@ -617,6 +618,7 @@ class VoiceModeWindow(Gtk.Window):
         self._recording_thread = None
         self._capture_thread = None
         self._processing_thread = None
+        self._active_live_transcription = None
         self._pending_results = self.session.pending_results
         self._tts_tokens = []
         self._tts_handler = None
@@ -1458,6 +1460,7 @@ class VoiceModeWindow(Gtk.Window):
             self.START_TIMEOUT_SECONDS,
             self.ENDPOINT_DEBOUNCE_SECONDS,
         )
+        live_transcription = None
         try:
             audio = pyaudio.PyAudio()
             stream = audio.open(
@@ -1479,8 +1482,26 @@ class VoiceModeWindow(Gtk.Window):
 
                 if endpoint.speech_started and not had_speech:
                     frames = list(prebuffer)
+                    stt = getattr(self.controller.handlers, "stt", None)
+                    live_transcription = LiveTranscription.start(
+                        stt,
+                        self.SAMPLE_RATE,
+                        lambda session, text: GLib.idle_add(
+                            self._show_live_transcript, session, text
+                        ),
+                        direct_audio=(
+                            self.controller.settings.get_boolean("direct-audio-input")
+                            and not self.controller.settings.get_boolean("audio-transcribe")
+                        ),
+                    )
+                    self._active_live_transcription = live_transcription
+                    if live_transcription is not None:
+                        for frame in frames:
+                            live_transcription.feed(frame)
                 elif endpoint.speech_started:
                     frames.append(data)
+                    if live_transcription is not None:
+                        live_transcription.feed(data)
 
                 if decision is VoiceCaptureDecision.COMPLETE:
                     break
@@ -1490,6 +1511,10 @@ class VoiceModeWindow(Gtk.Window):
         except Exception as exc:
             print(f"Voice Mode capture error: {exc}")
             GLib.idle_add(self._show_error, _("Microphone unavailable"))
+            if live_transcription is not None:
+                live_transcription.cancel()
+                if self._active_live_transcription is live_transcription:
+                    self._active_live_transcription = None
             return
         finally:
             if stream is not None:
@@ -1509,17 +1534,35 @@ class VoiceModeWindow(Gtk.Window):
             self._recording_thread = None
 
         if self._cancel_event.is_set() or self._closing or self._destroying:
+            if live_transcription is not None:
+                live_transcription.cancel()
+                if self._active_live_transcription is live_transcription:
+                    self._active_live_transcription = None
             return
         if not frames:
             GLib.idle_add(self._show_error, _("No speech detected"))
             return
+        if live_transcription is not None:
+            live_transcription.end_input()
+        self._active_live_transcription = None
         self._processing_thread = threading.Thread(
             target=self._process_capture,
-            args=(b"".join(frames),),
+            args=(b"".join(frames), live_transcription),
             name="newelle-voice-request",
             daemon=True,
         )
         self._processing_thread.start()
+
+    def _show_live_transcript(self, live_transcription, text):
+        if (
+            live_transcription is not None
+            and self._active_live_transcription is live_transcription
+            and not self._cancel_event.is_set()
+            and not self._closing
+            and not self._destroying
+        ):
+            self._set_status(text, "document-edit-symbolic")
+        return GLib.SOURCE_REMOVE
 
     def _queue_input_level(self, data: bytes):
         if self._closing or self._destroying:
@@ -1543,14 +1586,14 @@ class VoiceModeWindow(Gtk.Window):
             pass
         return GLib.SOURCE_REMOVE
 
-    def _process_capture(self, audio_data: bytes):
+    def _process_capture(self, audio_data: bytes, live_transcription=None):
         audio_path = None
         cancel_event = self._cancel_event
         try:
             if self._cancel_event.is_set() or self._closing or self._destroying:
                 return
             GLib.idle_add(self._set_state, VoiceSessionState.TRANSCRIBING)
-            stt = getattr(self.controller.handlers, "stt", None)
+            stt = live_transcription.stt if live_transcription is not None else self.controller.handlers.stt
             direct_audio = self.controller.settings.get_boolean("direct-audio-input")
             if not direct_audio and (stt is None or not stt.is_installed()):
                 GLib.idle_add(self._show_error, _("Speech recognition unavailable"))
@@ -1571,9 +1614,18 @@ class VoiceModeWindow(Gtk.Window):
 
             if direct_audio:
                 text = self.controller.audio_input.prepare_audio_input(
-                    audio_path, lambda: not cancel_event.is_set() and not self._closing and not self._destroying)
+                    audio_path,
+                    lambda: not cancel_event.is_set() and not self._closing and not self._destroying,
+                    live_transcription,
+                )
+                live_transcription = None  # AudioInputManager owns the transcript.
             else:
-                text = stt.recognize_file(audio_path)
+                is_current = lambda: not cancel_event.is_set() and not self._closing and not self._destroying
+                text = live_transcription.result(is_current) if live_transcription is not None else None
+                if not is_current():
+                    return
+                if not text:
+                    text = stt.recognize_file(audio_path)
             if self._cancel_event.is_set():
                 return
             if not text or not text.strip():
@@ -1666,6 +1718,8 @@ class VoiceModeWindow(Gtk.Window):
             print(traceback.format_exc())
             GLib.idle_add(self._show_error, str(exc))
         finally:
+            if live_transcription is not None:
+                live_transcription.cancel()
             self._processing_thread = None
             if audio_path is not None:
                 try:

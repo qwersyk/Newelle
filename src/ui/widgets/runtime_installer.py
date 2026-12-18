@@ -71,19 +71,23 @@ class RuntimeInstallerWindow(Adw.Window):
         self.connect("close-request", self._on_close)
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        content.append(Adw.HeaderBar())
-        self.pages = Gtk.Stack(
-            transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
+        self.pages = Adw.Carousel(
+            allow_mouse_drag=False,
+            allow_scroll_wheel=False,
             vexpand=True,
             hexpand=True,
         )
+        self._page_widgets = {}
+        content.append(Adw.CarouselIndicatorDots(carousel=self.pages, margin_top=12))
         content.append(self.pages)
         self.set_content(content)
 
         if project.fetch_releases:
             self._add_method_page()
-            self._add_prebuilt_page()
         self._add_hardware_page()
+        if project.fetch_releases:
+            self._add_prebuilt_page()
+            self._add_ready_page()
         self._add_progress_page()
         self._add_done_page()
         self._show_page("method" if project.fetch_releases else "hardware")
@@ -111,48 +115,148 @@ class RuntimeInstallerWindow(Adw.Window):
         page = Adw.StatusPage(title=title, description=description, icon_name=icon)
         box = self._box()
         page.set_child(box)
-        self.pages.add_named(page, name)
+        self._add_page(name, page)
         return box
 
+    def _add_page(self, name, page):
+        self._page_widgets[name] = page
+        self.pages.append(page)
+
     def _show_page(self, name):
-        self.pages.set_visible_child_name(name)
+        self.pages.scroll_to(self._page_widgets[name], True)
 
     def _add_method_page(self):
-        box = self._status_page(
-            "method",
-            _("Choose Installation Method"),
-            _("How would you like to install {name}?").format(name=self.project.name),
-            "system-software-install-symbolic",
+        page = Adw.StatusPage(
+            title=_("Choose Installation Method"),
+            description=_("How would you like to install {name}?").format(
+                name=self.project.name
+            ),
+            icon_name="system-software-install-symbolic",
         )
+        box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=16,
+            hexpand=True,
+            vexpand=True,
+            margin_start=24,
+            margin_end=24,
+        )
+        box.set_valign(Gtk.Align.CENTER)
+
         cards = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=20, homogeneous=True
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=20,
+            homogeneous=True,
+            halign=Gtk.Align.CENTER,
         )
-        for title, description, label, callback in (
-            (
+        backend_names = {
+            "cuda": "CUDA",
+            "vulkan": "Vulkan",
+            "rocm": "ROCm",
+            "openvino": "OpenVINO",
+            "sycl-fp32": "SYCL",
+            "sycl-fp16": "SYCL",
+        }
+        backends = ", ".join(
+            dict.fromkeys(
+                name
+                for backend, name in backend_names.items()
+                if backend in self.project.backend_flags
+            )
+        )
+
+        cards.append(
+            self._method_card(
                 _("Compile from Source"),
-                _(
-                    "Optimized for your hardware. Requires build tools and may take several minutes."
-                ),
+                "tools-symbolic",
                 _("Compile"),
                 lambda _button: self._show_page("hardware"),
-            ),
-            (
+                (
+                    _("Optimized for your specific hardware"),
+                    _("Full customization via CMake flags"),
+                    _("Supports {backends}").format(backends=backends or _("CPU")),
+                ),
+                (
+                    _("Takes 5-20 minutes to build"),
+                    _("Requires build tools (cmake, gcc)"),
+                ),
+            )
+        )
+        cards.append(
+            self._method_card(
                 _("Download Pre-built"),
-                _("Install a ready-to-use binary for your hardware."),
+                "folder-download-symbolic",
                 _("Download"),
                 self._show_prebuilt,
-            ),
-        ):
-            card = self._box()
-            card.add_css_class("card")
-            heading = Gtk.Label(label=title)
-            heading.add_css_class("title-4")
-            card.append(heading)
-            card.append(Gtk.Label(label=description, wrap=True, max_width_chars=26))
-            self._button(card, label, callback, "suggested-action")
-            cards.append(card)
+                (
+                    _("Ready in under a minute"),
+                    _("No build tools required"),
+                    _("Pre-tested binaries"),
+                ),
+                (
+                    _("Generic CPU optimizations"),
+                    _("Limited to available releases"),
+                    _("GPU support varies by release"),
+                ),
+            )
+        )
         box.append(cards)
-        self._button(box, _("Cancel"), lambda _button: self.close())
+        self._button(
+            box, _("Cancel"), lambda _button: self.close(), "destructive-action"
+        )
+        page.set_child(box)
+        self._add_page("method", page)
+
+    def _add_ready_page(self):
+        box = self._status_page(
+            "ready",
+            _("Ready to Build"),
+            _("Click start to begin compilation"),
+            "tools-symbolic",
+        )
+        self._button(box, _("Start Build"), self._start_build, "suggested-action")
+        self._button(box, _("Back"), lambda _button: self._show_page("hardware"))
+
+    def _method_card(self, title, icon, label, callback, advantages, caveats):
+        card = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=10,
+            css_classes=["card"],
+            margin_top=8,
+            margin_bottom=8,
+            margin_start=12,
+            margin_end=12,
+        )
+        inner = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=10,
+            margin_top=16,
+            margin_bottom=16,
+            margin_start=16,
+            margin_end=16,
+        )
+        card.append(inner)
+        inner.append(Gtk.Image(icon_name=icon, pixel_size=48, halign=Gtk.Align.CENTER))
+        inner.append(
+            Gtk.Label(
+                label=title,
+                halign=Gtk.Align.CENTER,
+                css_classes=["title-4"],
+            )
+        )
+        for feature in advantages:
+            inner.append(self._feature_label("+", feature, "success"))
+        for feature in caveats:
+            inner.append(self._feature_label("-", feature, "dim-label"))
+        self._button(inner, label, callback, "suggested-action").set_margin_top(8)
+        return card
+
+    @staticmethod
+    def _feature_label(marker, text, style):
+        label = Gtk.Label(label=f"  {marker}  {text}", halign=Gtk.Align.START)
+        label.set_margin_start(8)
+        label.add_css_class(style)
+        return label
 
     def _add_hardware_page(self):
         box = self._status_page(
@@ -219,9 +323,17 @@ class RuntimeInstallerWindow(Adw.Window):
         settings.append(self.custom_flags)
         options.append(settings)
         box.append(options)
-        start = self._button(
-            box, _("Start Build"), self._start_build, "suggested-action"
-        )
+        if self.project.fetch_releases:
+            start = self._button(
+                box,
+                _("Next"),
+                lambda _button: self._show_page("ready"),
+                "suggested-action",
+            )
+        else:
+            start = self._button(
+                box, _("Start Build"), self._start_build, "suggested-action"
+            )
         start.set_sensitive(can_build)
         if not can_build:
             start.set_tooltip_text(_("Please run the Flatpak override command first"))
@@ -333,7 +445,10 @@ class RuntimeInstallerWindow(Adw.Window):
                 "title",
                 self.project.backend_labels.get(asset["backend"], asset["backend"]),
             )
-            subtitle_parts = [asset["tag"], f"{asset['size'] / (1024 * 1024):.1f} MB"]
+            size = asset["size"] + sum(
+                archive.get("size", 0) for archive in asset.get("extra_archives", ())
+            )
+            subtitle_parts = [asset["tag"], f"{size / (1024 * 1024):.1f} MB"]
             if asset.get("source"):
                 subtitle_parts.append(asset["source"])
             subtitle = "  |  ".join(subtitle_parts)
@@ -378,7 +493,7 @@ class RuntimeInstallerWindow(Adw.Window):
         )
         self.back_button = self._button(box, _("Back"), self._back_after_failure)
         self.back_button.set_visible(False)
-        self.pages.add_named(box, "progress")
+        self._add_page("progress", box)
 
     def _add_done_page(self):
         box = self._status_page(

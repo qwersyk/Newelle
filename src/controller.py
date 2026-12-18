@@ -7,7 +7,7 @@ import time
 import re
 import copy
 
-from .tools import Command, Tool, ToolRegistry, ToolResult
+from .tools import CALL_TOOL, Command, NativeToolScope, Tool, ToolRegistry, ToolResult
 from .skills import SkillManager
 from .modes import ModeManager, DEFAULT_MODE_NAME
 from .workspaces import WorkspaceController, WorkspaceStorage, shared_workspace_property, workspace_request, workspace_storage
@@ -57,6 +57,7 @@ from .utility.strings import build_chat_title, clean_bot_response, clean_prompt,
 from .utility.context_manager import CacheContextManager, ContextManager, TrimResult
 from .utility.usage_tracker import get_usage_tracker
 from .utility.replacehelper import PromptFormatter, replace_variables_dict
+from .constants import DEFAULT_PROMPTS, NATIVE_TOOLS_PROMPT
 from enum import Enum 
 from .handlers import Handler
 from .handlers.handler import SettingsCache, SettingsSnapshot
@@ -259,7 +260,10 @@ class NewelleController(WorkspaceController):
             entry = chat[i]
             if entry.get("User") == "Console":
                 msg = entry.get("Message", "")
-                if msg.startswith(f"[Tool: {tool_name}, ID: {tool_uuid}]"):
+                if msg.startswith(f"[Tool: {tool_name}, ID: {tool_uuid}]") or (
+                    entry.get("EffectiveTool") == tool_name
+                    and msg.startswith(f"[Tool: {CALL_TOOL}, ID: {tool_uuid}]")
+                ):
                     lines = msg.split("\n", 1)
                     return lines[1] if len(lines) > 1 else ""
                 if not strict and not msg.startswith("[Tool:"):
@@ -283,6 +287,14 @@ class NewelleController(WorkspaceController):
                 messages.append(following.get("Message", ""))
             return messages
         return []
+
+    def get_effective_tool_name(self, chat_id, id_message, tool_uuid):
+        """Find the tool a stored wrapper call actually reached."""
+        prefix = f"[Tool: {CALL_TOOL}, ID: {tool_uuid}]"
+        for entry in self.get_chat_by_id(chat_id)[id_message:]:
+            if entry["User"] == "Console" and entry["Message"].startswith(prefix):
+                return entry.get("EffectiveTool")
+        return None
 
     def get_tool_call_uuid(self, chat_id, id_message, tool_name, tool_call_index):
         """Get tool call UUID from chat history during restore."""
@@ -313,6 +325,10 @@ class NewelleController(WorkspaceController):
         self._closed = False
         self.audio_input = AudioInputManager(self)
         self.settings = Gio.Settings.new(SCHEMA_ID)
+        if (self.settings.get_user_value("wakeword-voice-pill") is None
+                and self.settings.get_boolean("wakeword-voice-mode")):
+            if self.settings.set_string("wakeword-voice-pill", "always"):
+                self.settings.reset("wakeword-voice-mode")
         self._settings_syncing = False
         self._settings_connections = []
         if window_settings:
@@ -320,9 +336,7 @@ class NewelleController(WorkspaceController):
         self.python_path = python_path
         self.ui_controller : UIController | None = None
         self.tools = ToolRegistry()
-        # Tool names whose full schema has been fetched via tool_search. They are
-        # emitted with full parameters afterwards so lazy-loaded tools can also be
-        # invoked through native tool calling (which needs the schema up front).
+        # Legacy text-mode discovery state. Native catalogs stay independent of it.
         self.expanded_tools: set[str] = set()
         self.msgid = 0
         self.chat_documents_index = {}
@@ -1566,6 +1580,9 @@ class NewelleController(WorkspaceController):
         self._closed = True
         self.flush_scheduled_save()
         self.stop_scheduler()
+        mcp_integration = self.get_mcp_integration()
+        if mcp_integration is not None:
+            mcp_integration.close()
         if hasattr(self, "handlers"):
             self.handlers.destroy()
         for settings, connection in self._settings_connections:
@@ -1790,17 +1807,18 @@ class NewelleController(WorkspaceController):
             integration.runtime_controller = self
 
     def get_mcp_integration(self):
-        if self.integrationsloader is not None:
-            for integration in self.integrationsloader.get_extensions():
-                if integration.id == "mcp":
-                    return integration
-        return None
+        loader = getattr(self, "integrationsloader", None)
+        return loader.extensionsmap.get("mcp") if loader is not None else None
     
     def update_mcp_tools(self):
+        """Reload the tools offered by the configured MCP servers.
+
+        The registry is rebuilt when the servers answer; native tools are
+        never replaced by the reloaded ones.
+        """
         mcp_integration = self.get_mcp_integration()
         if mcp_integration is not None:
             mcp_integration.update_tools()
-            self.tools.update_tools(mcp_integration.get_tools())
     
     def get_commands(self):
         commands = [Command("cd", _("Change workspace folder"), self.cd_command,
@@ -1880,11 +1898,14 @@ class NewelleController(WorkspaceController):
         return visible[consumed - 1], cm.checkpoint.get("summary", "")
 
     def require_tool_update(self):
-        self.tools = ToolRegistry()
-        self.extensionloader.add_tools(self.tools)
-        self.integrationsloader.add_tools(self.tools)
+        # Build the new registry on the side: a request running meanwhile
+        # keeps seeing the complete previous one instead of a half-filled one.
+        tools = ToolRegistry()
+        self.extensionloader.add_tools(tools)
+        self.integrationsloader.add_tools(tools)
         # Add tools from memory and rag handlers
-        self.handlers.add_tools(self.tools)
+        self.handlers.add_tools(tools)
+        self.tools = tools
     
     def get_enabled_tools(self, mode_name: str | None = None) -> list:
         """Get the list of enabled tools
@@ -2750,10 +2771,11 @@ class NewelleController(WorkspaceController):
         mode_name: str | None = None,
         skill_manager: SkillManager | None = None,
         audio_turn=None,
+        native_scope: NativeToolScope | None = None,
     ) -> PromptFormatter:
         """Use the same variables and Mode for both prompt destinations."""
-        simple_vars = replace_variables_dict(self)
-        simple_vars["{TOOLS}"] = self._get_tools_prompt_for_mode(mode_name)
+        tools = native_scope.get_prompt() if native_scope is not None else self._get_tools_prompt_for_mode(mode_name)
+        simple_vars = replace_variables_dict(self, tools=tools)
         context = self._request_context()
         active_skill_manager = skill_manager or (context.get("skill_manager") if context else None) or getattr(self, "skill_manager", None)
         simple_vars["{SKILLS}"] = (
@@ -2767,15 +2789,24 @@ class NewelleController(WorkspaceController):
             ),
         )
 
-    def _format_user_message_prompts(self, formatter, mode_name=None):
-        prompts = self._request_settings().get_bot_prompts(mode_name, user_message=True)
-        return "\n\n".join(text for prompt in prompts if (text := formatter.format(prompt)).strip())
+    @staticmethod
+    def _format_tool_prompt(formatter, prompt, native_scope):
+        if native_scope is not None and prompt == DEFAULT_PROMPTS["tools"]:
+            prompt = NATIVE_TOOLS_PROMPT
+        return formatter.format(prompt)
 
-    def _set_user_message_prompts(self, message, formatter, mode_name=None):
+    def _format_user_message_prompts(self, formatter, mode_name=None, native_scope=None):
+        prompts = self._request_settings().get_bot_prompts(mode_name, user_message=True)
+        return "\n\n".join(
+            text for prompt in prompts
+            if (text := self._format_tool_prompt(formatter, prompt, native_scope)).strip()
+        )
+
+    def _set_user_message_prompts(self, message, formatter, mode_name=None, native_scope=None):
         """Snapshot this turn's context without changing its displayed message."""
         if message.get("User") != "User" or message.get("ToolContext"):
             return
-        message["UserMessagePrompts"] = self._format_user_message_prompts(formatter, mode_name)
+        message["UserMessagePrompts"] = self._format_user_message_prompts(formatter, mode_name, native_scope)
 
     def _set_retrieval_context(self, chat, chat_id):
         """Retrieve once per real user turn, keeping earlier request prefixes fixed."""
@@ -2808,11 +2839,15 @@ class NewelleController(WorkspaceController):
             for message in history
         ]
 
-    def _get_user_message_tool_prompts(self, chat):
+    def _get_user_message_tool_prompts(self, chat, native_scope=None):
         """Keep native tool schemas available when their prompt is user context."""
         for message in reversed(chat):
             if message.get("User") == "User" and not message.get("ToolContext"):
-                return re.findall(r"<tools>.*?</tools>", message.get("UserMessagePrompts", ""), flags=re.DOTALL)
+                blocks = re.findall(r"<tools>.*?</tools>", message.get("UserMessagePrompts", ""), flags=re.DOTALL)
+                if blocks and native_scope is not None:
+                    catalog = native_scope.get_prompt()
+                    return [catalog] if catalog else []
+                return blocks
         return []
 
     def _build_tool_system_prompt(
@@ -2821,26 +2856,30 @@ class NewelleController(WorkspaceController):
         mode_name: str | None = None,
         skill_manager: SkillManager | None = None,
         audio_turn=None,
+        native_scope: NativeToolScope | None = None,
     ) -> list[str]:
         """Build the live system prompt used by the agent tool loop.
 
         Unlike a caller-supplied prompt, this prompt is derived from the active
         mode and may need to be rebuilt between tool iterations.
         """
-        formatter = self._get_prompt_formatter(mode_name, skill_manager, audio_turn)
-        prompts = [formatter.format(prompt) for prompt in self._request_settings().get_bot_prompts(mode_name)]
-        prompts += self._get_user_message_tool_prompts(self.get_chat_by_id(chat_id))
+        formatter = self._get_prompt_formatter(mode_name, skill_manager, audio_turn, native_scope)
+        prompts = [
+            self._format_tool_prompt(formatter, prompt, native_scope)
+            for prompt in self._request_settings().get_bot_prompts(mode_name)
+        ]
+        prompts += self._get_user_message_tool_prompts(self.get_chat_by_id(chat_id), native_scope)
         return prompts
 
-    def prepare_generation(self, chat_id=None, audio_turn=None):
+    def prepare_generation(self, chat_id=None, audio_turn=None, native_scope=None, model=None):
         """Prepare contexts and prompts for generation.
 
         Args:
             chat_id: Optional chat ID to use. If None, uses current chat_id from settings.
 
         Returns:
-            Tuple of (prompts, history, old_history, old_user_prompt, chat, effective_chat_id)
-            Returns (None, None, None, None, None, None) if chat_id is invalid
+            Prompts, history, original history and message, processed chat, chat ID,
+            prompt titles, selected model and native tool scope.
         """
         # Use explicit chat_id or fall back to current
         request_settings = self._request_settings()
@@ -2849,11 +2888,18 @@ class NewelleController(WorkspaceController):
         # Validate chat_id exists
         if not self.chats or effective_chat_id not in self.chats:
             print(f"prepare_generation: Invalid chat_id {effective_chat_id}, chats: {list(self.chats.keys()) if self.chats else []}")
-            return None, None, None, None, None, None, None
+            return (None,) * 9
 
         chat = self.get_chat_by_id(effective_chat_id)
         if audio_turn is not None:
             chat = self.audio_input.audio_request_history(chat, audio_turn)
+
+        select_model = model is None
+        if select_model:
+            model = self.get_model_for_chat(chat)
+            native_scope = self._native_tool_scope(
+                model, self.tools, self.get_enabled_tools(), request_settings.tools_settings_dict
+            )
 
         # Save profile for generation
         self.chats[effective_chat_id]["profile"] = request_settings.current_profile
@@ -2861,10 +2907,10 @@ class NewelleController(WorkspaceController):
         # Append extensions prompts
         prompts = []
         title_by_text = {}
-        formatter = self._get_prompt_formatter(audio_turn=audio_turn)
+        formatter = self._get_prompt_formatter(audio_turn=audio_turn, native_scope=native_scope)
         titles = getattr(request_settings, "bot_prompt_titles", None) or []
         for index, prompt in enumerate(request_settings.bot_prompts):
-            text = formatter.format(prompt)
+            text = self._format_tool_prompt(formatter, prompt, native_scope)
             prompts.append(text)
             if index < len(titles):
                 title_by_text.setdefault(text, titles[index])
@@ -2880,6 +2926,28 @@ class NewelleController(WorkspaceController):
         processed_chat, prompts = self.integrationsloader.preprocess_history(chat, prompts)
         chat, prompts = self.extensionloader.preprocess_history(processed_chat, prompts)
 
+        if select_model:
+            # Extensions may add vision content and change the selected handler.
+            model = self.get_model_for_chat(chat)
+            if model.uses_native_tool_calling() != (native_scope is not None):
+                old_formatter = formatter
+                old_scope = native_scope
+                native_scope = self._native_tool_scope(
+                    model, self.tools, self.get_enabled_tools(), request_settings.tools_settings_dict
+                )
+                formatter = self._get_prompt_formatter(audio_turn=audio_turn, native_scope=native_scope)
+                old_catalog = old_formatter.simple_vars["{TOOLS}"]
+                new_catalog = formatter.simple_vars["{TOOLS}"]
+                old_default = self._format_tool_prompt(old_formatter, DEFAULT_PROMPTS["tools"], old_scope)
+                new_default = self._format_tool_prompt(formatter, DEFAULT_PROMPTS["tools"], native_scope)
+
+                def update_prompt(prompt):
+                    prompt = prompt.replace(old_default, new_default)
+                    return prompt.replace(old_catalog, new_catalog) if old_catalog else prompt
+
+                prompts = [update_prompt(prompt) for prompt in prompts]
+                title_by_text = {update_prompt(prompt): title for prompt, title in title_by_text.items()}
+
         for message in reversed(chat):
             if message.get("User") == "User" and not message.get("ToolContext"):
                 if "RetrievedContext" in message:
@@ -2887,15 +2955,15 @@ class NewelleController(WorkspaceController):
                 break
 
         if chat:
-            self._set_user_message_prompts(chat[-1], formatter)
-        prompts += self._get_user_message_tool_prompts(chat)
+            self._set_user_message_prompts(chat[-1], formatter, native_scope=native_scope)
+        prompts += self._get_user_message_tool_prompts(chat, native_scope)
         # Extensions may add or rewrite prompts, so titles are matched by text.
         prompt_titles = [self._prompt_section_title(prompt, title_by_text) for prompt in prompts]
 
         # Update the chat in storage if it was modified
         self.set_chat_by_id(effective_chat_id, copy.deepcopy(chat) if audio_turn else chat)
 
-        return prompts, history, old_history, old_user_prompt, chat, effective_chat_id, prompt_titles
+        return prompts, history, old_history, old_user_prompt, chat, effective_chat_id, prompt_titles, model, native_scope
 
     @staticmethod
     def _prompt_section_title(prompt: str, title_by_text: dict) -> str:
@@ -2965,8 +3033,11 @@ class NewelleController(WorkspaceController):
         """
         try:
             request_settings = self._request_settings()
-            audio_turn = self.audio_input.bind_audio_turn(chat_id if chat_id is not None else request_settings.chat_id, is_current)
-            prompts, history, old_history, old_user_prompt, chat, effective_chat_id, prompt_titles = self.prepare_generation(chat_id=chat_id, audio_turn=audio_turn)
+            effective_chat_id = chat_id if chat_id is not None else request_settings.chat_id
+            audio_turn = self.audio_input.bind_audio_turn(effective_chat_id, is_current)
+            prompts, history, old_history, old_user_prompt, chat, effective_chat_id, prompt_titles, model, native_scope = self.prepare_generation(
+                chat_id=chat_id, audio_turn=audio_turn
+            )
         except Exception as exc:
             yield ('error', str(exc))
             return
@@ -3035,9 +3106,10 @@ class NewelleController(WorkspaceController):
                     time_to_first_token_no_thinking = elapsed
                 update_callback(partial_message, *args)
 
-            model = self.get_model_for_chat(chat)
             send_history = copy.deepcopy(history)
             request_message = request_chat[-1]["Message"]
+            if native_scope is not None:
+                native_scope.set_request_history(send_history + [request_chat[-1]])
             if is_current is not None and not is_current():
                 return
             self.audio_input.start_audio_transcription(audio_turn)
@@ -3120,11 +3192,60 @@ class NewelleController(WorkspaceController):
                 else getattr(self, 'last_trim_result', None)
             ),
             'response_metadata': response_metadata,
+            'native_tool_scope': native_scope,
             'usage': response_usage,
             'prompt_sections': prompt_sections,
             'provider': provider,
             'model': model_name,
         })
+
+    @staticmethod
+    def _native_tool_scope(model, registry, enabled_tools, tool_settings):
+        if getattr(model, "uses_native_tool_calling", lambda: False)():
+            return NativeToolScope(registry, {tool.name for tool in enabled_tools}, tool_settings)
+        return None
+
+    @staticmethod
+    def _explicit_native_catalog(prompts, registry, enabled_names, tool_settings, native_scope):
+        """Adapt an older caller-supplied catalog without adding unlisted tools."""
+        for index in range(len(prompts) - 1, -1, -1):
+            match = re.search(r"<tools>\s*(.*?)\s*</tools>", prompts[index], flags=re.DOTALL)
+            if match is None:
+                continue
+            try:
+                definitions = json.loads(match.group(1))
+            except ValueError:
+                break
+            if not isinstance(definitions, list) or not all(isinstance(d, dict) for d in definitions):
+                break
+            if any(d.get("name") == CALL_TOOL for d in definitions):
+                break
+
+            # An explicitly supplied full schema can still be called directly.
+            selected = set()
+            settings = copy.deepcopy(tool_settings)
+            has_compact_tools = False
+            for definition in definitions:
+                name = definition.get("name")
+                if not isinstance(name, str) or name not in enabled_names or name == "tool_search":
+                    continue
+                selected.add(name)
+                settings.setdefault(name, {})
+                compact = "parameters" not in definition and "(compact tool:" in str(definition.get("description", ""))
+                has_compact_tools |= compact
+                settings[name]["lazy_load"] = compact
+                if not compact:
+                    settings[name]["custom_prompt"] = json.dumps(definition)
+            scope = NativeToolScope(registry, selected, settings)
+            if has_compact_tools:
+                old_catalog = match.group(0)
+                new_catalog = scope.get_prompt()
+                old_default = DEFAULT_PROMPTS["tools"].replace("{TOOLS}", old_catalog).strip()
+                new_default = NATIVE_TOOLS_PROMPT.replace("{TOOLS}", new_catalog).strip()
+                prompts = list(prompts)
+                prompts[index] = prompts[index].replace(old_default, new_default).replace(old_catalog, new_catalog)
+            return prompts, scope
+        return prompts, native_scope
 
     @workspace_request
     def run_llm_with_tools(
@@ -3148,6 +3269,7 @@ class NewelleController(WorkspaceController):
         tools_settings: dict | None = None,
         expanded_tools: set[str] | None = None,
         stop_generation_event: threading.Event | None = None,
+        get_steering_messages: Callable[[], list[str]] | None = None,
     ) -> str:
         """Run LLM with tool support integration.
 
@@ -3178,6 +3300,9 @@ class NewelleController(WorkspaceController):
             expanded_tools: Per-run set of lazy tool schemas already expanded.
             stop_generation_event: Event that ends the turn after the current
                 model/tool operation, used for turn-based subagent messaging.
+            get_steering_messages: Called before each follow-up model request
+                after tool calls. The returned user messages are added to the
+                history so they steer the rest of the response.
 
         Returns:
             Final message from the LLM
@@ -3202,11 +3327,8 @@ class NewelleController(WorkspaceController):
                 )
 
         active_tool_registry = tool_registry if tool_registry is not None else self.tools
-        enabled_tool_names = (
-            {tool.name for tool in self.get_enabled_tools(mode_name)}
-            if tool_registry is None
-            else None
-        )
+        enabled_tools = self.get_enabled_tools(mode_name) if tool_registry is None else tool_registry.get_all_tools()
+        enabled_tool_names = {tool.name for tool in enabled_tools}
         active_skill_manager = skill_manager if skill_manager is not None else (request_context.get("skill_manager") if request_context else None) or getattr(self, "skill_manager", None)
         msg_uuid = int(uuid_lib.uuid4())
         self.chats[chat_id]["chat"].append({"User": "User", "Message": message, "UUID": msg_uuid})
@@ -3218,7 +3340,7 @@ class NewelleController(WorkspaceController):
         active_tools_settings = (
             tools_settings
             if tools_settings is not None
-            else self.newelle_settings.tools_settings_dict
+            else request_settings.tools_settings_dict
         )
         active_expanded_tools = (
             expanded_tools if expanded_tools is not None else self.expanded_tools
@@ -3228,6 +3350,11 @@ class NewelleController(WorkspaceController):
         explicit_model = model is not None
         if model is None:
             model = self.get_model_for_chat(self.chats[chat_id]["chat"])
+        native_scope = self._native_tool_scope(model, active_tool_registry, enabled_tools, active_tools_settings)
+        if native_scope is not None and system_prompt is not None:
+            system_prompt, native_scope = self._explicit_native_catalog(
+                system_prompt, active_tool_registry, enabled_tool_names, active_tools_settings, native_scope
+            )
         skills_integration = None
         original_skill_manager = None
         if hasattr(self, "integrationsloader") and active_skill_manager is not None:
@@ -3238,11 +3365,15 @@ class NewelleController(WorkspaceController):
 
         system_prompt_was_built = system_prompt is None
         if system_prompt is None:
-            _, _, _, _, _, effective_chat_id, _ = self.prepare_generation(chat_id=chat_id, audio_turn=audio_turn)
-            formatter = self._get_prompt_formatter(mode_name, active_skill_manager, audio_turn)
-            self._set_user_message_prompts(self.chats[chat_id]["chat"][-1], formatter, mode_name)
+            _, _, _, _, _, effective_chat_id, _, _, _ = self.prepare_generation(
+                chat_id=chat_id, audio_turn=audio_turn, native_scope=native_scope, model=model
+            )
+            formatter = self._get_prompt_formatter(mode_name, active_skill_manager, audio_turn, native_scope)
+            self._set_user_message_prompts(
+                self.chats[chat_id]["chat"][-1], formatter, mode_name, native_scope
+            )
             system_prompt = self._build_tool_system_prompt(
-                effective_chat_id, mode_name, active_skill_manager, audio_turn
+                effective_chat_id, mode_name, active_skill_manager, audio_turn, native_scope
             )
 
         history = self.get_history(chat=self.chats[chat_id]["chat"], include_last_message=True, ignore_limit=True)
@@ -3278,9 +3409,6 @@ class NewelleController(WorkspaceController):
             if mode_manager is not None
             else None
         )
-        explicit_model = model is not None
-        if model is None:
-            model = self.get_model_for_chat(self.chats[chat_id]["chat"])
         cont = True
         iteration = 0
         tool_call_count = 0
@@ -3308,14 +3436,27 @@ class NewelleController(WorkspaceController):
                 )
                 if current_mode_name != active_mode_name:
                     active_mode_name = current_mode_name
+                    if tool_registry is None:
+                        active_tool_registry = self.tools
+                        enabled_tools = self.get_enabled_tools(current_mode_name)
+                        enabled_tool_names = {tool.name for tool in enabled_tools}
+                    else:
+                        enabled_tools = active_tool_registry.get_all_tools()
+                    if not explicit_model:
+                        model = self.get_model_for_chat(self.chats[chat_id]["chat"])
+                    native_scope = self._native_tool_scope(
+                        model, active_tool_registry, enabled_tools, active_tools_settings
+                    )
                     if system_prompt_was_built:
-                        formatter = self._get_prompt_formatter(current_mode_name, active_skill_manager, audio_turn)
-                        context = self._format_user_message_prompts(formatter, current_mode_name)
+                        formatter = self._get_prompt_formatter(
+                            current_mode_name, active_skill_manager, audio_turn, native_scope
+                        )
+                        context = self._format_user_message_prompts(formatter, current_mode_name, native_scope)
                         for entry in current_history + self.chats[chat_id]["chat"]:
                             if entry.get("UUID") == msg_uuid:
                                 entry["UserMessagePrompts"] = context
                         system_prompt = self._build_tool_system_prompt(
-                            chat_id, current_mode_name, active_skill_manager, audio_turn
+                            chat_id, current_mode_name, active_skill_manager, audio_turn, native_scope
                         )
                         if extension_processing:
                             # Extensions can add prompt context based on history.
@@ -3328,13 +3469,6 @@ class NewelleController(WorkspaceController):
                             prompt_history, system_prompt = self.extensionloader.preprocess_history(
                                 prompt_history, system_prompt
                             )
-                    if tool_registry is None:
-                        active_tool_registry = self.tools
-                        enabled_tool_names = {
-                            tool.name for tool in self.get_enabled_tools(current_mode_name)
-                        }
-                    if not explicit_model:
-                        model = self.get_model_for_chat(self.chats[chat_id]["chat"])
 
                 def stream_callback(text: str):
                     nonlocal full_response
@@ -3346,6 +3480,8 @@ class NewelleController(WorkspaceController):
                 # Remove that prompt only from this request-local copy; mutating
                 # ``current_history`` here would corrupt subsequent tool turns.
                 request_history = current_history.copy()
+                current_is_user = iteration == 0
+                console_prompt = None
                 if iteration == 0:
                     prompt = current_prompt
                     if current_prompt_index is not None:
@@ -3358,15 +3494,19 @@ class NewelleController(WorkspaceController):
                         prompt = prepend_user_message_context(prompt, context)
                 else:
                     prompt = ""
+                    # Tool context and steering messages follow the tool results.
                     if (
                         request_history
-                        and request_history[-1].get("ToolContext")
+                        and request_history[-1].get("User") == "User"
                     ):
-                        prompt = request_history.pop()["Message"]
+                        prompt_entry = request_history.pop()
+                        prompt = prompt_entry["Message"]
+                        current_is_user = not prompt_entry.get("ToolContext")
                     else:
                         for i in range(len(request_history) - 1, -1, -1):
                             if request_history[i]["User"] == "Console":
-                                prompt = request_history.pop(i)["Message"]
+                                console_prompt = request_history.pop(i)
+                                prompt = console_prompt["Message"]
                                 break
 
                 request_system_prompt = system_prompt
@@ -3379,9 +3519,11 @@ class NewelleController(WorkspaceController):
                 request_history = self._apply_user_message_prompts(request_history)
                 send_history, _ = self._trim_context(
                     request_history, request_system_prompt, prompt,
-                    chat_id=chat_id, current_is_user=iteration == 0,
+                    chat_id=chat_id, current_is_user=current_is_user,
                     similarity_query=self.audio_input.audio_context_query(prompt, audio_turn),
                 )
+                if native_scope is not None:
+                    native_scope.set_request_history(send_history + ([console_prompt] if console_prompt else []))
 
                 if is_current is not None and not is_current():
                     return ""
@@ -3499,7 +3641,8 @@ class NewelleController(WorkspaceController):
 
                 for tool_call in tool_calls:
                     tool_call_count += 1
-                    tool_name = tool_call["name"]
+                    wire_name = tool_call["name"]
+                    tool_name = wire_name
                     tool_args = normalize_tool_arguments(tool_call["args"])
                     tool_result_output = None
                     provider_tool_id = tool_call.get("id")
@@ -3510,47 +3653,35 @@ class NewelleController(WorkspaceController):
                     )
                     tool_context_messages = []
                     tool_display_text = None
-
-                    if on_tool_start_callback is not None:
-                        try:
-                            on_tool_start_callback(tool_name)
-                        except Exception as exc:
-                            print(f"Tool start callback error: {exc}")
-
-                    # Lazy loading: a tool_search call means the model just fetched
-                    # a tool's schema. Expand it in the system prompt so that, on the
-                    # next turn, the tool carries its real parameters and can be
-                    # invoked through native tool calling too.
-                    if (
-                        tool_name == "tool_search"
-                        and isinstance(tool_args, dict)
-                        and tool_args.get("tool_name")
-                    ):
-                        active_expanded_tools.add(tool_args["tool_name"])
-                        system_prompt = active_tool_registry.expand_tool_in_prompts(
-                            system_prompt, tool_args["tool_name"]
-                        )
+                    fallback_schema = None
 
                     try:
-                        if (
-                            enabled_tool_names is not None
-                            and tool_name not in enabled_tool_names
-                        ):
-                            raise ValueError(
-                                f"Tool '{tool_name}' is not enabled in this Mode"
+                        redirect = None
+                        if native_scope is not None:
+                            fallback_schema = native_scope.fallback_schema(wire_name, tool_args)
+                            tool, tool_args = native_scope.resolve(
+                                wire_name, tool_args, fallback_schema=fallback_schema
                             )
-                        tool = active_tool_registry.get_tool(tool_name)
-                        if tool is None:
-                            raise ValueError(f"Tool '{tool_name}' not found")
-
-                        # Lazy loading guard: if a lazy tool is called before its
-                        # schema was fetched, hand back the schema instead of
-                        # running it with guessed arguments, and mark it expanded.
-                        redirect = active_tool_registry.maybe_redirect_lazy_tool(
-                            tool_name, active_tools_settings, active_expanded_tools
-                        )
+                            tool_name = tool.name
+                        else:
+                            if tool_name not in enabled_tool_names:
+                                raise ValueError(f"Tool '{tool_name}' is not enabled in this Mode")
+                            tool = active_tool_registry.get_tool(tool_name)
+                            if tool is None:
+                                raise ValueError(f"Tool '{tool_name}' not found")
+                            if tool_name == "tool_search" and tool_args.get("tool_name"):
+                                target = tool_args["tool_name"]
+                                active_expanded_tools.add(target)
+                                system_prompt = active_tool_registry.expand_tool_in_prompts(system_prompt, target)
+                            redirect = active_tool_registry.maybe_redirect_lazy_tool(
+                                tool_name, active_tools_settings, active_expanded_tools
+                            )
+                        if on_tool_start_callback is not None:
+                            try:
+                                on_tool_start_callback(tool_name)
+                            except Exception as exc:
+                                print(f"Tool start callback error: {exc}")
                         if redirect is not None:
-                            # Native tool calling needs the full schema next turn.
                             system_prompt = active_tool_registry.expand_tool_in_prompts(
                                 system_prompt, tool_name
                             )
@@ -3567,9 +3698,8 @@ class NewelleController(WorkspaceController):
 
                             if should_run_on_main_thread:
                                 result = self.execute_tool_on_main_thread(
-                                    tool_name,
+                                    tool,
                                     tool_kwargs,
-                                    tool_registry=active_tool_registry,
                                 )
                             else:
                                 result = tool.execute(**tool_kwargs)
@@ -3597,20 +3727,27 @@ class NewelleController(WorkspaceController):
                             tr = ToolResult()
                             tr.set_output(tool_result_output)
                             on_tool_result_callback(tool_name, tr)
+                        if native_scope is not None:
+                            cont = True
 
                     console_output = tool_result_output
                     if console_output is None and tool_context_messages:
                         console_output = "Tool returned additional context."
-                    tool_result_msg = f"[Tool: {tool_name}, ID: {tool_uuid}]\n{console_output}"
                     if tool_display_text:
-                        tool_result_msg = tool_result_msg + "\n" + tool_display_text
+                        console_output = f"{console_output}\n{tool_display_text}"
+                    if fallback_schema is not None:
+                        console_output = native_scope.format_output(console_output, fallback_schema)
+                        cont = True
+                    tool_result_msg = f"[Tool: {wire_name}, ID: {tool_uuid}]\n{console_output}"
                     
-                    current_history.append({
+                    console_entry = {
                         "User": "Console",
                         "Message": tool_result_msg,
-                        "UUID": tool_uuid,
                         "ToolContextMessages": tool_context_messages,
-                    })
+                    }
+                    if tool_name != wire_name:
+                        console_entry["EffectiveTool"] = tool_name
+                    current_history.append({**console_entry, "UUID": tool_uuid})
                     for context_message in tool_context_messages:
                         current_history.append({
                             "User": "User",
@@ -3618,11 +3755,7 @@ class NewelleController(WorkspaceController):
                             "ToolContext": True,
                         })
                     if save_chat:
-                        self.chats[chat_id]["chat"].append({
-                            "User": "Console",
-                            "Message": tool_result_msg,
-                            "ToolContextMessages": tool_context_messages,
-                        })
+                        self.chats[chat_id]["chat"].append(console_entry)
                         for context_message in tool_context_messages:
                             self.chats[chat_id]["chat"].append({
                                 "User": "User",
@@ -3640,6 +3773,19 @@ class NewelleController(WorkspaceController):
                 if tool_call_count >= max_tool_calls:
                     final_synthesis_turn = True
                     cont = True
+                if cont and get_steering_messages is not None:
+                    steering_messages = get_steering_messages() or []
+                    for steering_message in steering_messages:
+                        steering_entry = {
+                            "User": "User",
+                            "Message": steering_message,
+                            "UUID": int(uuid_lib.uuid4()),
+                        }
+                        current_history.append(steering_entry)
+                        if save_chat:
+                            self.chats[chat_id]["chat"].append(dict(steering_entry))
+                    if steering_messages and save_chat:
+                        self.schedule_save()
                 iteration += 1
             
             # Let extensions/integrations postprocess the final response,
@@ -3672,13 +3818,13 @@ class NewelleController(WorkspaceController):
 
     def execute_tool_on_main_thread(
         self,
-        tool_name: str,
+        tool_name: str | Tool,
         arguments: dict[str, Any],
         tool_registry: ToolRegistry | None = None,
     ) -> Any:
         """Execute a tool from a worker thread while keeping GTK work on the main loop."""
         active_tool_registry = tool_registry if tool_registry is not None else self.tools
-        tool = active_tool_registry.get_tool(tool_name)
+        tool = tool_name if isinstance(tool_name, Tool) else active_tool_registry.get_tool(tool_name)
         if tool is None:
             raise ValueError(f"Tool '{tool_name}' not found")
 
@@ -3814,9 +3960,10 @@ class NewelleSettings:
         self.file_permissions_list = json.loads(self.file_permissions)
         self.scheduled_tasks = self.settings.get_string("scheduled-tasks")
         self.wakeword_enabled = settings.get_boolean("wakeword-on")
-        self.wakeword_voice_mode = settings.get_boolean("wakeword-voice-mode")
+        self.wakeword_voice_pill = settings.get_string("wakeword-voice-pill")
         self.wakeword_stop_tts = settings.get_boolean("wakeword-stop-tts")
         self.wakeword_stop_words = settings.get_string("wakeword-stop-words")
+        self.wakeword_feedback_sound = settings.get_boolean("wakeword-feedback-sound")
         self.wakeword_mode = settings.get_string("wakeword-mode")
         self.wakeword_engine = settings.get_string("wakeword-engine")
         self.wakeword_engine_settings = settings.get_string("wakeword-engine-settings")
@@ -3974,9 +4121,10 @@ class NewelleSettings:
             reloads.append(ReloadType.TOOLS)
         # Check wakeword settings
         if (self.wakeword_enabled != new_settings.wakeword_enabled or
-            self.wakeword_voice_mode != new_settings.wakeword_voice_mode or
+            self.wakeword_voice_pill != new_settings.wakeword_voice_pill or
             self.wakeword_stop_tts != new_settings.wakeword_stop_tts or
             self.wakeword_stop_words != new_settings.wakeword_stop_words or
+            self.wakeword_feedback_sound != new_settings.wakeword_feedback_sound or
             self.wakeword != new_settings.wakeword or
             self.wakeword_mode != new_settings.wakeword_mode or
             self.wakeword_engine != new_settings.wakeword_engine or

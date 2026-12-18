@@ -5,6 +5,7 @@ import os
 from subprocess import Popen 
 from typing import Any, Callable
 import time
+import uuid
 from gettext import gettext as _
 from gi.repository import GLib
 
@@ -19,6 +20,7 @@ from ...handlers import ExtraSettings
 from ...utility.download_manager import current_download_task
 
 class OllamaHandler(LLMHandler):
+    supports_native_tool_calling = True
     key = "ollama"
     default_models = (("qwen3.5:9b", "qwen3.5:9b"), )
     model_library = []
@@ -549,6 +551,7 @@ class OllamaHandler(LLMHandler):
                     result.append({
                         "role": "tool",
                         "name": tool_name,
+                        "tool_name": tool_name,
                         "tool_call_id": tool_id,
                         "content": tool_content,
                     })
@@ -620,7 +623,7 @@ class OllamaHandler(LLMHandler):
                  for tool in response["message"]["tool_calls"]:
                         tool_name = tool.function.name 
                         arguments = tool.function.arguments
-                        call = "```json\n" + json.dumps({"tool": tool_name, "arguments": arguments}) + "\n```\n"
+                        call = "```json\n" + json.dumps({"tool": tool_name, "arguments": arguments, "id": uuid.uuid4().hex}) + "\n```\n"
                         content += call
             return content.strip()
         except Exception as e:
@@ -675,7 +678,7 @@ class OllamaHandler(LLMHandler):
                     for tool in chunk["message"]["tool_calls"]:
                         tool_name = tool.function.name 
                         arguments = tool.function.arguments
-                        call = "```json\n" + json.dumps({"tool": tool_name, "arguments": arguments}) + "\n```\n"
+                        call = "```json\n" + json.dumps({"tool": tool_name, "arguments": arguments, "id": uuid.uuid4().hex}) + "\n```\n"
                         full_message += call
                 visible_message = full_message.strip()
                 if visible_message != prev_message:

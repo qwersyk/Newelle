@@ -301,12 +301,11 @@ class RestoredQuestionWidget(Gtk.Box):
 
         # Options with selections
         if options and mode in ("choice", "choice_with_custom"):
-            options_set = set(options)
-            answer_parts = [p.strip() for p in answer.split(",")] if answer else []
-            selected = set()
-            for part in answer_parts:
-                if part in options_set:
-                    selected.add(part)
+            # Multi-select answers are joined with ", " and options may
+            # themselves contain commas, so match whole options instead of
+            # splitting the answer.
+            padded_answer = f", {answer.strip()}, " if answer else ""
+            selected = {option for option in options if f", {option}, " in padded_answer}
 
             radio_group = None
             for option in options:

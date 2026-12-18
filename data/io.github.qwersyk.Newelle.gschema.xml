@@ -303,8 +303,17 @@
         <key name="wakeword-on" type="b">
             <default>false</default>
         </key>
+        <!-- Kept for migration from the old switch. -->
         <key name="wakeword-voice-mode" type="b">
             <default>false</default>
+        </key>
+        <key name="wakeword-voice-pill" type="s">
+            <choices>
+                <choice value="never"/>
+                <choice value="when-unfocused"/>
+                <choice value="always"/>
+            </choices>
+            <default>"never"</default>
         </key>
         <key name="wakeword-message-action" type="s">
             <choices>
@@ -318,6 +327,9 @@
         </key>
         <key name="wakeword-stop-words" type="s">
             <default>"stop, cancel, quiet"</default>
+        </key>
+        <key name="wakeword-feedback-sound" type="b">
+            <default>true</default>
         </key>
         <key name="wakeword-mode" type="s">
             <default>"secondary-stt"</default>

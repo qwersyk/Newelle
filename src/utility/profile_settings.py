@@ -1,5 +1,16 @@
 from gi.repository import GLib
 
+
+def _with_wakeword_voice_pill(settings_dict):
+    """Convert the old wakeword switch when loading saved settings."""
+    if "wakeword-voice-mode" not in settings_dict:
+        return settings_dict
+    settings_dict = dict(settings_dict)
+    enabled = settings_dict.pop("wakeword-voice-mode")
+    settings_dict.setdefault("wakeword-voice-pill", "always" if enabled else "never")
+    return settings_dict
+
+
 def get_settings_dict(settings, blacklisted_keys:list = []):
     """
     Return a dictionary containing all settings from a Gio.Settings object.
@@ -16,7 +27,7 @@ def restore_settings_from_dict(settings, settings_dict):
     """
     Restore settings from a dictionary into a Gio.Settings object.
     """
-    for key, value in settings_dict.items():
+    for key, value in _with_wakeword_voice_pill(settings_dict).items():
         current_value = settings.get_value(key)
         variant = GLib.Variant(current_value.get_type_string(), value)
         settings.set_value(key, variant)
@@ -66,7 +77,7 @@ def restore_settings_from_dict_by_groups(settings, settings_dict, groups: list, 
         if group in settings_groups:
             allowed_keys.update(settings_groups[group]["settings"])
     
-    for key, value in settings_dict.items():
+    for key, value in _with_wakeword_voice_pill(settings_dict).items():
         if key in ("path", "current-mode") or key not in allowed_keys:
             continue
         current_value = settings.get_value(key)
@@ -159,6 +170,8 @@ def resolve_profile_settings(profiles: dict, name: str, settings_groups: dict, r
     values = {}
     for group, owner in get_group_owners(profiles, name, settings_groups, root).items():
         saved = (profiles.get(owner) or {}).get("settings") or {}
+        if group == "wakeword":
+            saved = _with_wakeword_voice_pill(saved)
         for key in get_group_keys(group, settings_groups):
             if key in saved:
                 values[key] = saved[key]

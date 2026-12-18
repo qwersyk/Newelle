@@ -11,6 +11,28 @@ from ..ui.widgets.comborow import ComboRowHelper
 from ..ui.widgets.status import StatusWidget
 
 
+def _parse_options(options) -> list[str]:
+    """Normalize ask_user options given as a list, a JSON array string,
+    one option per line, or a comma-separated string."""
+    if options is None:
+        return []
+    if isinstance(options, (list, tuple)):
+        return [str(o).strip() for o in options if str(o).strip()]
+    options = str(options).strip()
+    if not options:
+        return []
+    if options.startswith("["):
+        try:
+            parsed = json.loads(options)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, list):
+            return [str(o).strip() for o in parsed if str(o).strip()]
+    lines = [line.strip() for line in options.splitlines() if line.strip()]
+    if len(lines) > 1:
+        return lines
+    return [o.strip() for o in options.split(",") if o.strip()]
+
 
 class AgentToolsIntegration(NewelleExtension):
     id = "agent_tools"
@@ -403,8 +425,8 @@ class AgentToolsIntegration(NewelleExtension):
         result.set_widget(widget)
         result.set_output(output)
         return result
-    def _ask_user(self, question: str, options: str = "", mode: str = "", multiple: bool = False, tool_uuid=None):
-        parsed_options = [o.strip() for o in options.split(",") if o.strip()] if options.strip() else []
+    def _ask_user(self, question: str, options: list | str = "", mode: str = "", multiple: bool = False, tool_uuid=None):
+        parsed_options = _parse_options(options)
         if mode not in ("open", "choice", "choice_with_custom"):
             mode = "choice_with_custom" if parsed_options else "open"
         result = ToolResult(requires_interaction=True)
@@ -419,9 +441,9 @@ class AgentToolsIntegration(NewelleExtension):
         thread.start()
         return result
 
-    def _restore_ask_user(self, tool_uuid: str, question: str, options: str = "", mode: str = "", multiple: str = ""):
+    def _restore_ask_user(self, tool_uuid: str, question: str, options: list | str = "", mode: str = "", multiple: str = ""):
         output = self.ui_controller.get_tool_result_by_id(tool_uuid)
-        parsed_options = [o.strip() for o in options.split(",") if o.strip()] if options.strip() else []
+        parsed_options = _parse_options(options)
         if mode not in ("open", "choice", "choice_with_custom"):
             mode = "choice_with_custom" if parsed_options else "open"
         is_multiple = multiple in (True, "true", "True", "1") if isinstance(multiple, str) else bool(multiple)
@@ -581,8 +603,9 @@ class AgentToolsIntegration(NewelleExtension):
                             "description": "The question to ask the user.",
                         },
                         "options": {
-                            "type": "string",
-                            "description": "Comma-separated list of predefined answer choices.",
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Predefined answer choices, one array item per option. Each item is shown as a single selectable option and may contain commas.",
                         },
                         "mode": {
                             "type": "string",

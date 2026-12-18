@@ -91,8 +91,8 @@ class ReplaceHelper:
         for tool in controller.tools.get_all_tools():
             if tool.tools_group == "Memory" and not newelle_settings.memory_on:
                 enabled_tools[tool.name] = False
-        # Tools already discovered via tool_search are emitted with their full
-        # schema so they can be invoked through native tool calling too.
+        # Text-mode discovery makes previously compact definitions complete.
+        # Native generation uses its own stable catalog.
         expanded_tools = getattr(controller, "expanded_tools", None)
         return controller.tools.get_tools_prompt(
             enabled_tools_dict=enabled_tools,

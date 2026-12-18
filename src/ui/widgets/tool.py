@@ -244,6 +244,15 @@ class ToolCallsGroupWidget(Gtk.ListBox):
         slot.update_chunk(chunk)
         return True
 
+    def set_slot_tool(self, slot, tool):
+        slot.tool_name = tool.name
+        slot.tool_title = tool.title
+        slot.tool_icon_name = tool.icon_name or _DEFAULT_TOOL_ICON
+        self.state.update_name(slot.entry_id, tool.title)
+        if isinstance(slot.widget, ToolWidget):
+            slot.widget.expander_row.set_title(tool.name)
+        self._update_header()
+
     def set_slot_state(self, slot, status):
         if slot not in self.slots or not slot.active:
             return False

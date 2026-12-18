@@ -9,9 +9,9 @@ import threading
 import uuid
 from typing import Any, Callable
 
-from .constants import AVAILABLE_LLMS, PROMPTS
+from .constants import AVAILABLE_LLMS, DEFAULT_PROMPTS, NATIVE_TOOLS_PROMPT, PROMPTS
 from .handlers.handler import IsolatedSettings, SettingsCache
-from .tools import Tool, ToolRegistry, ToolResult
+from .tools import NativeToolScope, Tool, ToolRegistry, ToolResult
 from .utility.replacehelper import PromptFormatter, replace_variables_dict
 
 
@@ -473,10 +473,11 @@ class SubagentSessionRuntime:
         expanded: set,
         task: str,
         chat_id: int,
+        native_scope: NativeToolScope | None = None,
     ) -> list[str]:
         local_tool_names = {tool.name for tool in registry.get_all_tools()}
         enabled = {name: True for name in local_tool_names}
-        tools_prompt = registry.get_tools_prompt(
+        tools_prompt = native_scope.get_prompt() if native_scope is not None else registry.get_tools_prompt(
             enabled_tools_dict=enabled,
             tools_settings=snapshot.get("tool_settings", {}),
             expanded_tools=expanded,
@@ -533,7 +534,10 @@ class SubagentSessionRuntime:
             prompts.append(skill_manager.render_skill(skill_name, require_enabled=False))
 
         if tools_prompt:
-            prompts.append(PROMPTS.get("tools", "").replace("{TOOLS}", tools_prompt))
+            template = PROMPTS.get("tools", "")
+            if native_scope is not None and template == DEFAULT_PROMPTS["tools"]:
+                template = NATIVE_TOOLS_PROMPT
+            prompts.append(template.replace("{TOOLS}", tools_prompt))
         prompts.append(
             "When you need to hand control or your result back, call "
             "send_message_to_main(content). Calling it ends this turn. If you do "
@@ -635,10 +639,13 @@ class SubagentSessionRuntime:
             self._save_metadata(metadata, "running", error=None)
             expanded = set(snapshot.get("expanded_tools") or [])
             registry = self._build_registry(snapshot, message_box, stop_event)
-            prompts = self._build_prompts(
-                snapshot, registry, expanded, task, chat_id
-            )
             model_handler, overlay = self._isolated_model(snapshot)
+            native_scope = self.controller._native_tool_scope(
+                model_handler, registry, registry.get_all_tools(), snapshot.get("tool_settings", {})
+            )
+            prompts = self._build_prompts(
+                snapshot, registry, expanded, task, chat_id, native_scope
+            )
             with self._state_lock:
                 self._active[requested_session]["model"] = model_handler
             if stop_event.is_set():

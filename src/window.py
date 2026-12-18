@@ -38,6 +38,7 @@ from .utility.strings import (
 from .utility.replacehelper import PromptFormatter, replace_variables, ReplaceHelper, replace_variables_dict
 from .utility.profile_settings import get_settings_dict, get_settings_dict_by_groups, restore_settings_from_dict, restore_settings_from_dict_by_groups
 from .utility.audio_recorder import AudioRecorder
+from .utility.live_transcription import LiveTranscription
 from .utility.media import extract_supported_files
 from .ui.screenrecorder import ScreenRecorder
 from .handlers import ErrorSeverity
@@ -96,6 +97,8 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
         self.wakeword_listening = False
         self._wakeword_restart_pending = False
         self._wakeword_stop_source_id = None
+        self._wakeword_listening_tab = None
+        self._active_call_panels = set()
         # Breakpoint - Collapse the sidebar when the window is too narrow
         breakpoint = Adw.Breakpoint(condition=Adw.BreakpointCondition.new_length(Adw.BreakpointConditionLengthType.MAX_WIDTH, 1000, Adw.LengthUnit.PX))
         breakpoint.add_setter(self.main_program_block, "collapsed", True)
@@ -108,6 +111,8 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
         self._recording_stopping = False
         self._recording_start_pending_button = None
         self._recording_start_source_id = None
+        self._active_live_transcription = None
+        self._recording_cancelled = threading.Event()
         self._tts_listener_tokens = []
         # Stdout monitoring - Initialize and start from program start
         self.stdout_monitor_dialog = None
@@ -740,6 +745,9 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
                     Adw.Toast(title=_("Cannot close tab while generating"), timeout=2)
                 )
                 return True  # Prevent close
+
+            if getattr(self, "_recording_tab", None) is child:
+                self.cancel_recording()
             
             # If this is the last tab, create a new one for the current chat first
             if self.chat_tabs.get_n_pages() == 1:
@@ -1451,7 +1459,12 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
                 silence_duration=self.controller.newelle_settings.wakeword_silence_duration,
                 energy_threshold=self.controller.newelle_settings.wakeword_energy_threshold,
                 callback=self.on_wakeword_detected,
-                activation_callback=self.on_wakeword_voice_mode if self.controller.newelle_settings.wakeword_voice_mode else None,
+                activation_callback=(
+                    self.on_wakeword_voice_mode
+                    if self.controller.newelle_settings.wakeword_voice_pill != "never"
+                    else None
+                ),
+                on_wakeword_recognized=self.on_wakeword_recognized,
                 audio_callback=self.on_wakeword_audio if self.controller.settings.get_boolean("direct-audio-input") else None,
                 on_speech_started=self.on_wakeword_speech_started,
                 on_transcribing=self.on_wakeword_transcribing,
@@ -1461,6 +1474,8 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
                 tts_interrupt_callback=self.on_wakeword_interrupt_tts if self.controller.newelle_settings.wakeword_stop_tts else None,
                 is_tts_playing=self._is_tts_playing,
                 stop_words=self.controller.newelle_settings.wakeword_stop_words,
+                on_awaiting_command=self.on_wakeword_awaiting_command,
+                feedback_sound=self.controller.newelle_settings.wakeword_feedback_sound,
             )
 
             # start() only creates the detector's worker and returns
@@ -1469,6 +1484,7 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
                 self.wakeword_detector = None
                 return
             self.wakeword_listening = True
+            self.update_wakeword_pause()
 
             # Update UI
             def update_ui():
@@ -1526,19 +1542,52 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
             self.start_wakeword_detection()
         return GLib.SOURCE_REMOVE
 
+    def _microphone_recording(self):
+        """Return True while this window records the microphone outside wakeword detection."""
+        return bool(
+            getattr(self, "recording", False)
+            or getattr(self, "_recording_stopping", False)
+            or getattr(self, "_active_call_panels", None)
+        )
+
+    def update_wakeword_pause(self):
+        """Pause wakeword detection in every window while any of them records the microphone."""
+        app = self.get_application()
+        windows = list(getattr(app, "main_windows", None) or [])
+        if self not in windows:
+            windows.append(self)
+        recording = any(
+            window._microphone_recording() for window in windows
+            if hasattr(window, "_microphone_recording")
+        )
+        for window in windows:
+            detector = getattr(window, "wakeword_detector", None)
+            if detector is not None:
+                detector.set_paused(recording)
+
+    def _wakeword_ui_blocked(self):
+        """The mic button belongs to the chat recording, not to wakeword feedback."""
+        return self.recording or self._recording_stopping
+
     def _wakeword_steers(self):
         return self.controller.settings.get_string("wakeword-message-action") == "steer"
 
     def on_wakeword_voice_mode(self):
-        """Open the voice pill once and let it take over wakeword capture."""
-        if not self.wakeword_listening or not self.controller.newelle_settings.wakeword_voice_mode:
-            return GLib.SOURCE_REMOVE
+        """Return True if the wakeword is handled by the voice pill."""
+        mode = self.controller.newelle_settings.wakeword_voice_pill
+        if not self.wakeword_listening or mode == "never":
+            return False
         app = self.get_application()
+        if app is None:
+            return False
         # Opening voice mode normally toggles it; repeated detections must not
         # close a pill that has already opened or is releasing its microphone.
-        if getattr(app, "voice_win", None) is None:
-            app.show_voice_mode(main_window=self, initial_steer=self._wakeword_steers())
-        return GLib.SOURCE_REMOVE
+        if getattr(app, "voice_win", None) is not None:
+            return True
+        if mode == "when-unfocused" and any(window.is_active() for window in Gtk.Window.list_toplevels()):
+            return False
+        app.show_voice_mode(main_window=self, initial_steer=self._wakeword_steers())
+        return True
 
     def _is_tts_playing(self):
         """Called from the wakeword detector thread."""
@@ -1549,6 +1598,28 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
         """Stop the TTS playback after the wakeword or a stop word was heard."""
         if self.tts is not None:
             self.tts.stop()
+        return GLib.SOURCE_REMOVE
+
+    def on_wakeword_recognized(self):
+        """Acknowledge a wakeword immediately, before the utterance ends."""
+        if not self.wakeword_listening:
+            return GLib.SOURCE_REMOVE
+        tab = self.get_active_chat_tab()
+        if tab is not None:
+            tab.show_wakeword_detected()
+        return GLib.SOURCE_REMOVE
+
+    def on_wakeword_awaiting_command(self, waiting):
+        """Show that the wakeword was heard alone and the next sentence is awaited."""
+        previous = self._wakeword_listening_tab
+        self._wakeword_listening_tab = None
+        if previous is not None:
+            previous.show_wakeword_listening(False)
+        if waiting and self.wakeword_listening:
+            tab = self.get_active_chat_tab()
+            if tab is not None:
+                tab.show_wakeword_listening(True)
+                self._wakeword_listening_tab = tab
         return GLib.SOURCE_REMOVE
 
     def on_wakeword_audio(self, audio_path):
@@ -1587,6 +1658,8 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
 
     def on_wakeword_speech_started(self):
         """Callback when speech is detected during wakeword listening."""
+        if self._wakeword_ui_blocked():
+            return
         tab = self.get_active_chat_tab()
         if tab is not None:
             self._wakeword_audio_target = (tab, tab.chat_id)
@@ -1594,12 +1667,16 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
 
     def on_wakeword_transcribing(self):
         """Callback when transcription starts during wakeword listening."""
+        if self._wakeword_ui_blocked():
+            return
         tab = self.get_active_chat_tab()
         if tab is not None:
             GLib.idle_add(tab.set_mic_transcribing)
 
     def on_wakeword_transcribing_done(self):
         """Callback when transcription completes during wakeword listening."""
+        if self._wakeword_ui_blocked():
+            return
         tab = self.get_active_chat_tab()
         if tab is not None:
             GLib.idle_add(tab.set_mic_normal)
@@ -2068,6 +2145,8 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
         if os.path.exists(path):
             os.remove(path)
         self.recording = True
+        self._recording_tab = tab
+        cancelled = self._recording_cancelled = threading.Event()
         self._recording_stopping = False
         self._recording_start_pending_button = None
         self.recording_button = button  # Store the button for auto_stop_recording
@@ -2081,13 +2160,31 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
             # Handler was not connected to this function
             pass
         button.remove_css_class("suggested-action")
+        button.remove_css_class("warning")
         button.add_css_class("error")
         button.connect("clicked", self.stop_recording)
+        self.update_wakeword_pause()
+        direct = self.controller.settings.get_boolean("direct-audio-input")
+        transcribe_direct = self.controller.settings.get_boolean("audio-transcribe")
+        stt = self.controller.handlers.stt
         self.recorder = AudioRecorder(
             auto_stop=True,
-            stop_function=lambda: self.auto_stop_recording(button, path, tab, chat_id),
             silence_duration=self.controller.newelle_settings.stt_silence_detection_duration,
             silence_threshold_percent=self.controller.newelle_settings.stt_silence_detection_threshold,
+        )
+        live_transcription = LiveTranscription.start(
+            stt,
+            self.recorder.sample_rate,
+            lambda session, text: GLib.idle_add(
+                self._show_live_recording_transcript, session, tab, chat_id, text
+            ),
+            direct_audio=direct and not transcribe_direct,
+        )
+        self._active_live_transcription = live_transcription
+        if live_transcription is not None:
+            self.recorder.on_audio_chunk = live_transcription.feed
+        self.recorder.stop_function = lambda: self.auto_stop_recording(
+            button, path, tab, chat_id, stt, direct, transcribe_direct, live_transcription, cancelled
         )
         t = threading.Thread(target=self.recorder.start_recording, args=(path,))
         t.start()
@@ -2111,14 +2208,27 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
             self.start_recording(*pending)
         return GLib.SOURCE_REMOVE
 
-    def auto_stop_recording(self, button=False, path=None, tab=None, chat_id=None):
+    def auto_stop_recording(self, button, path, tab, chat_id, stt, direct, transcribe_direct, live_transcription, cancelled):
         """Stop recording after an auto stop signal"""
         self.recording = False
         self._recording_stopping = True
-        GLib.idle_add(self.stop_recording_ui, button, tab)
+        if live_transcription is not None:
+            live_transcription.end_input()
+        if not cancelled.is_set():
+            GLib.idle_add(self.stop_recording_ui, button, tab)
         threading.Thread(
-            target=self.stop_recording_async, args=(button, path, tab, chat_id)
+            target=self.stop_recording_async,
+            args=(path, tab, chat_id, stt, direct, transcribe_direct, live_transcription, cancelled),
         ).start()
+
+    def _show_live_recording_transcript(self, live_transcription, tab, chat_id, text):
+        if (
+            self._active_live_transcription is live_transcription
+            and tab.chat_id == chat_id
+            and chat_id in self.controller.chats
+        ):
+            tab.show_live_transcript(text)
+        return GLib.SOURCE_REMOVE
 
     def stop_recording(self, button=False):
         """Stop a recording manually"""
@@ -2126,11 +2236,33 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
         self._recording_stopping = True
         self.automatic_stt_status = False
         self.recorder.stop_recording()
-        # self.auto_stop_recording()
+
+    def cancel_recording(self):
+        """Discard microphone capture when the owning window closes."""
+        self._recording_cancelled.set()
+        self.recording = False
+        self._recording_stopping = False
+        tab = getattr(self, "_recording_tab", None)
+        self._recording_tab = None
+        if tab is not None:
+            tab.show_live_transcript("")
+        self.automatic_stt_status = False
+        self._recording_start_pending_button = None
+        if self._recording_start_source_id is not None:
+            GLib.source_remove(self._recording_start_source_id)
+            self._recording_start_source_id = None
+        if self._active_live_transcription is not None:
+            self._active_live_transcription.cancel()
+            self._active_live_transcription = None
+        recorder = getattr(self, "recorder", None)
+        if recorder is not None:
+            recorder.stop_recording()
+        self.update_wakeword_pause()
 
     def stop_recording_ui(self, button, tab=None):
         """Update the UI to show that the recording has been stopped"""
         self._recording_stopping = False
+        self.update_wakeword_pause()
         button.set_child(None)
         button.set_icon_name("audio-input-microphone-symbolic")
         button.add_css_class("suggested-action")
@@ -2143,33 +2275,51 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
         if tab is None:
             tab = self.get_active_chat_tab()
         if tab is not None:
+            self._active_live_transcription = None
+            tab.show_live_transcript("")
             button.connect("clicked", tab.start_recording)
 
-    def stop_recording_async(self, button=False, path=None, tab=None, chat_id=None):
+    def stop_recording_async(self, path, tab, chat_id, stt, direct, transcribe_direct, live_transcription, cancelled):
         """Process the capture owned by the originating tab."""
-        if path is None or tab is None:
-            return
-        direct = self.controller.settings.get_boolean("direct-audio-input")
+        def is_current():
+            return not cancelled.is_set() and tab.chat_id == chat_id and chat_id in self.controller.chats
+
+        transferred_live_transcription = False
         try:
+            if not is_current():
+                return
             if direct:
-                result = self.controller.audio_input.prepare_audio_input(path)
+                result = self.controller.audio_input.prepare_audio_input(
+                    path, is_current, live_transcription if transcribe_direct else None
+                )
+                transferred_live_transcription = bool(
+                    transcribe_direct and live_transcription is not None
+                )
             else:
-                result = self.stt.recognize_file(path)
+                result = live_transcription.result(is_current) if live_transcription is not None else None
+                if not is_current():
+                    return
+                if not result:
+                    if stt is None or not stt.is_installed():
+                        raise ValueError(_("Speech recognition unavailable"))
+                    result = stt.recognize_file(path)
         except Exception as exc:
-            GLib.idle_add(self.ui_controller.send_notification, str(exc))
+            if is_current():
+                GLib.idle_add(self.ui_controller.send_notification, str(exc))
             return
         finally:
+            if live_transcription is not None and not transferred_live_transcription:
+                live_transcription.cancel()
             try:
                 os.remove(path)
             except OSError:
                 pass
 
         def idle_record():
-            if tab.chat_id != chat_id or chat_id not in self.controller.chats:
+            if not is_current():
                 return False
             if result and (direct or ("stop" not in result.lower() and len(result.replace(" ", "")) > 2)):
-                tab.input_panel.set_text(result)
-                tab.on_entry_activate(tab.input_panel)
+                tab.submit_voice_transcript(result)
             else:
                 self.notification_block.add_toast(Adw.Toast(title=_("Could not recognize your voice"), timeout=2))
             return False
@@ -3480,6 +3630,16 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
             self.show_sidebar()
         
         call_panel.connect("convert-to-chat", on_convert_to_chat)
+
+        def on_call_state_changed(call_panel):
+            if call_panel.call_active:
+                self._active_call_panels.add(call_panel)
+            else:
+                self._active_call_panels.discard(call_panel)
+            self.update_wakeword_pause()
+
+        call_panel.connect("call-started", on_call_state_changed)
+        call_panel.connect("call-ended", on_call_state_changed)
         
         self.show_sidebar()
         self.canvas_tabs.set_selected_page(tab)

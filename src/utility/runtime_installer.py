@@ -33,6 +33,8 @@ class RuntimeProject:
     Discovery callbacks run on worker threads. Release dictionaries contain
     name, url, size, backend and tag; optional title, source, recommended and
     best_match fields customize their presentation without installer changes.
+    Extra archives to install alongside the main asset can be listed in
+    extra_archives with a name, url and size for each.
     Preservation patterns are paths relative to the runtime directory.
     """
 
@@ -288,34 +290,22 @@ class RuntimeInstaller:
             with tempfile.TemporaryDirectory(
                 prefix=".runtime-download-", dir=os.path.dirname(self.path)
             ) as temporary:
-                archive = os.path.join(temporary, os.path.basename(asset["name"]))
-                log(_("Downloading {name}").format(name=asset["name"]) + "\n")
-                self._check_cancelled(task)
-                with requests.get(asset["url"], stream=True, timeout=300) as response:
-                    response.raise_for_status()
-                    total = int(
-                        response.headers.get("content-length", asset.get("size", 0))
-                    )
-                    downloaded = 0
-                    with open(archive, "wb") as output:
-                        for chunk in response.iter_content(chunk_size=8192):
-                            self._check_cancelled(task)
-                            output.write(chunk)
-                            downloaded += len(chunk)
-                            task.update(
-                                fraction=downloaded / total if total else None,
-                                transferred_bytes=downloaded,
-                                total_bytes=total or None,
-                            )
-                            if total:
-                                progress(min(downloaded / total, 1.0) * 0.7)
+                archives = self._download_archives(
+                    (asset, *asset.get("extra_archives", ())),
+                    temporary,
+                    task,
+                    log,
+                    progress,
+                )
                 self._check_cancelled(task)
                 progress(0.7)
                 log(_("Download complete. Extracting...") + "\n")
                 task.update(phase=_("Installing runtime"), reset_progress=True)
                 extracted = os.path.join(temporary, "extracted")
                 os.makedirs(extracted)
-                self._extract(archive, extracted)
+                for archive in archives:
+                    self._check_cancelled(task)
+                    self._extract(archive, extracted)
                 source = os.path.join(temporary, "runtime")
                 binary_dir = os.path.join(source, "build", "bin")
                 os.makedirs(binary_dir)
@@ -347,6 +337,34 @@ class RuntimeInstaller:
             raise
         finally:
             self._lock.release()
+
+    def _download_archives(self, assets, directory, task, log, progress):
+        archives = []
+        sizes = [asset.get("size", 0) for asset in assets]
+        downloaded = 0
+        for index, asset in enumerate(assets):
+            archive = os.path.join(directory, os.path.basename(asset["name"]))
+            log(_("Downloading {name}").format(name=asset["name"]) + "\n")
+            self._check_cancelled(task)
+            with requests.get(asset["url"], stream=True, timeout=300) as response:
+                response.raise_for_status()
+                sizes[index] = int(response.headers.get("content-length", sizes[index]))
+                total = sum(sizes) if all(sizes) else None
+                with open(archive, "wb") as output:
+                    for chunk in response.iter_content(chunk_size=8192):
+                        self._check_cancelled(task)
+                        output.write(chunk)
+                        downloaded += len(chunk)
+                        fraction = min(downloaded / total, 1.0) if total else None
+                        task.update(
+                            fraction=fraction,
+                            transferred_bytes=downloaded,
+                            total_bytes=total,
+                        )
+                        if fraction is not None:
+                            progress(fraction * 0.7)
+            archives.append(archive)
+        return archives
 
     def _git_output(self, source, *arguments):
         """Return the last output line of a git command, or ``None`` on failure."""

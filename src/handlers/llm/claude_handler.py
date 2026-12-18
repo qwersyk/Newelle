@@ -23,6 +23,7 @@ _ = gettext.gettext
 
 
 class ClaudeHandler(LLMHandler):
+    supports_native_tool_calling = True
     key = "claude"
     default_models = (
         ("Claude Sonnet 5", "claude-sonnet-5"),

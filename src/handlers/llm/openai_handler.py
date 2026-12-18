@@ -15,6 +15,7 @@ from ...handlers import ExtraSettings, ErrorSeverity
 
 class OpenAIHandler(LLMHandler):
     key = "openai"
+    supports_native_tool_calling = True
     default_send_reasoning = False
     default_models = (("gpt-5.6-luna", "gpt-5.6-luna"), )
     RESPONSE_STATE_KEY = "OpenAIResponse"

@@ -419,7 +419,8 @@ def extract_tools_from_prompts(prompts: list[str], remove_tool_prompt: bool = Tr
                         tools_json.append({"type": "function", "function": {
                             "name": tool["name"],
                             "description": tool.get("description", ""),
-                            "parameters": tool["parameters"]
+                            "parameters": tool["parameters"],
+                            **({"strict": tool["strict"]} if "strict" in tool else {}),
                         }})
                     else:
                         tools_json.append({"type": "function", "function": {

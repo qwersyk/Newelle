@@ -133,10 +133,13 @@ class LlamaCPPEmbeddingHandler(LlamaCPPInstallerMixin, EmbeddingHandler):
 
     def get_extra_settings(self) -> list:
         custom_model_list = self.get_custom_model_list()
+        backend_installed = self.is_gpu_installed()
         settings =  [
-                ExtraSettings.InfoSetting(
+                ExtraSettings.InfoButtonSetting(
                     "installed_backend_status", _("Installed built-in backend"),
                     get_local_backend_label(self),
+                    self.show_install_dialog,
+                    label=_("Reinstall") if backend_installed else _("Install"),
                 ),
                 ExtraSettings.ComboSetting("model", _("Model"), _("Model to use"), self.get_custom_model_list(), 
                 custom_model_list[0][1] if len(custom_model_list) > 0 else "", 
@@ -171,11 +174,7 @@ class LlamaCPPEmbeddingHandler(LlamaCPPInstallerMixin, EmbeddingHandler):
         #        ExtraSettings.ButtonSetting("library", "Model Library", "Open the model library", self.open_model_library, label="Model Library")
         #    ]
         #)
-        if not self.is_gpu_installed():
-            settings.append(
-                ExtraSettings.ButtonSetting("install", _("Install LlamaCPP (Hardware Acceleration)"), _("Build llama.cpp with hardware acceleration"), self.show_install_dialog, label=_("Install"))
-            )
-        else:
+        if backend_installed:
             settings.extend([
                 ExtraSettings.ToggleSetting("gpu_acceleration", _("Hardware Acceleration"), _("Enable hardware acceleration"), False),
             ])
@@ -183,9 +182,6 @@ class LlamaCPPEmbeddingHandler(LlamaCPPInstallerMixin, EmbeddingHandler):
                 settings.append(
                     ExtraSettings.ToggleSetting("use_system_server", _("Use System llama-server"), _("Use system-installed llama-server instead of built-in (requires llama-server on host and sandbox escape)"), False)
                 )
-            settings.append(
-                ExtraSettings.ButtonSetting("reinstall", _("Reinstall"), _("Rebuild llama.cpp"), self.show_install_dialog, label=_("Reinstall"))
-            )
         return settings
 
     # Model Loading

@@ -3,6 +3,13 @@ from .openaisr_handler import OpenAISRHandler
 class GroqSRHandler(OpenAISRHandler):
     key = "groq_sr"
 
+    @staticmethod
+    def get_extra_requirements() -> list:
+        return ["openai"]
+
+    def supports_live_transcription(self) -> bool:
+        return False
+
     def __init__(self, settings, path):
         super().__init__(settings, path)
         self.set_setting("endpoint", "https://api.groq.com/openai/v1/")
