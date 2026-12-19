@@ -1601,7 +1601,12 @@ class ChatHistory(Gtk.Box):
         if idx is None or not 0 <= idx < len(self.chat):
             return
         end = idx + 1
-        while end < len(self.chat) and self.chat[end].get("User") == "Console":
+        # Tool images/context are stored as synthetic ToolContext user entries
+        # right after their Console result; leaving them behind would send
+        # orphaned user messages to the model.
+        while end < len(self.chat) and (
+            self.chat[end].get("User") == "Console" or self.chat[end].get("ToolContext")
+        ):
             end += 1
         count = end - idx
 
