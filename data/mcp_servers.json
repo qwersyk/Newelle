@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_revision": 5,
+  "catalog_revision": 6,
   "applications": [
     {
       "id": "parallel_search",
@@ -913,6 +913,24 @@
         },
         "auth": {
           "type": "none"
+        }
+      }
+    },
+    {
+      "id": "mint",
+      "name": "Mint",
+      "description": "Generate, revise and download textured 3D models as GLB files through Mint's hosted MCP server.",
+      "logo_url": "https://docs.mint.gg/logo/mint-icon-light.svg",
+      "setup": {
+        "instructions": "Your browser will open so you can sign in to Mint and approve access. Generating or revising a model uses paid Mint Credits from your account. Checking your balance and listing your models does not.",
+        "help_url": "https://docs.mint.gg/integrations/mcp"
+      },
+      "server": {
+        "type": "http",
+        "title": "Mint",
+        "url": "https://mcp.mint.gg/mcp",
+        "auth": {
+          "type": "oauth"
         }
       }
     }
