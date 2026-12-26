@@ -1387,7 +1387,11 @@ class ChatTab(Gtk.Box):
     def focus_input(self):
         """Focus the input panel."""
         self.input_panel.input_panel.grab_focus()
-        
+
+    def focus_history(self):
+        """Focus the chat history so keyboard scrolling works."""
+        self.chat_history.focus_history()
+
     def on_entry_button_clicked(self, *a):
         """Handle send button click."""
         self.on_entry_activate(self.input_panel)

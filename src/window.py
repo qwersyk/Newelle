@@ -1686,6 +1686,12 @@ class MainWindow(WorkspaceWindow, Adw.ApplicationWindow):
         tab = self.get_active_chat_tab()
         if tab is not None:
             tab.focus_input()
+
+    def focus_history(self):
+        """Focus the chat history of the active chat tab."""
+        tab = self.get_active_chat_tab()
+        if tab is not None:
+            tab.focus_history()
     
     def add_text_to_input(self, text, focus_input=False):
         """Add text to the input of the active chat tab."""
