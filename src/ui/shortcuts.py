@@ -19,6 +19,7 @@ class Shortcuts(Gtk.Window):
         gr.append(Gtk.ShortcutsShortcut(title=_("New tab"), accelerator='<primary>t'))
         gr.append(Gtk.ShortcutsShortcut(title=_("Paste Image"), accelerator='<primary>v'))
         gr.append(Gtk.ShortcutsShortcut(title=_("Focus message box"), accelerator='<primary>l'))
+        gr.append(Gtk.ShortcutsShortcut(title=_("Focus chat history"), accelerator='<primary><shift>h'))
         gr.append(Gtk.ShortcutsShortcut(
             title=_("Queue message while generating"),
             accelerator=Gtk.accelerator_name(Gdk.KEY_Return, QUEUE_MESSAGE_MODIFIERS),
