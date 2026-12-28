@@ -873,7 +873,7 @@
       "description": "Typed functions for live web data: search, product prices, listings, profiles and more across many sites, with structured results.",
       "logo_url": "https://bowmark.ai/favicon.ico",
       "setup": {
-        "instructions": "Create an API key at bowmark.ai (new accounts start with a free $10 of usage). Requests and their results go to Bowmark.",
+        "instructions": "Create an API key at bowmark.ai (new accounts get 300 free runs). Requests and their results go to Bowmark.",
         "help_url": "https://bowmark.ai/docs/quickstart",
         "fields": [
           {
