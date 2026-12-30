@@ -1758,12 +1758,20 @@ class StableDiffusionCPPHandler(ImageGeneratorHandler):
             return shutil.which("sd-cli") is not None
         return False
 
+    def _use_builtin_backend(self) -> bool:
+        """Whether generation should run on the backend installed by Newelle."""
+        # Installing a CPU backend leaves hardware acceleration off
+        return (
+            self.get_setting("gpu_acceleration", False, False)
+            or self.get_setting("installed_backend", False, None) in ("cpu", "cpu_openblas")
+        )
+
     def _get_binary_path(self) -> str:
         """Get the path to the sd-cli binary."""
         use_system = is_flatpak() and self.get_setting("use_system_sd", False, False)
         if use_system:
             return "sd-cli"
-        if self.get_setting("gpu_acceleration", False, False) and self._is_binary_installed():
+        if self._use_builtin_backend() and self._is_binary_installed():
             return self.sd_binary_path
         # Fall back to system binary
         return "sd-cli"
@@ -1775,7 +1783,7 @@ class StableDiffusionCPPHandler(ImageGeneratorHandler):
         use_system = is_flatpak() and self.get_setting("use_system_sd", False, False)
         if use_system:
             return "sd-server"
-        if self.get_setting("gpu_acceleration", False, False) and os.path.exists(self.sd_server_binary_path):
+        if self._use_builtin_backend() and os.path.exists(self.sd_server_binary_path):
             return self.sd_server_binary_path
         return "sd-server"
 
@@ -1836,7 +1844,7 @@ class StableDiffusionCPPHandler(ImageGeneratorHandler):
         cmd.extend(self._build_advanced_args(variant_manifest))
 
         use_system = is_flatpak() and self.get_setting("use_system_sd", False, False)
-        use_spawn = is_flatpak() and (use_system or (os.path.exists(self.sd_server_binary_path) and self.get_setting("gpu_acceleration", False, False)))
+        use_spawn = is_flatpak() and (use_system or (os.path.exists(self.sd_server_binary_path) and self._use_builtin_backend()))
 
         # Capture stderr so a startup failure can be reported to the user.
         start_kwargs = {"stderr": subprocess.PIPE}
@@ -2012,7 +2020,7 @@ class StableDiffusionCPPHandler(ImageGeneratorHandler):
 
         # Use flatpak-spawn for built binaries in Flatpak, and also for system binary
         use_system = is_flatpak() and self.get_setting("use_system_sd", False, False)
-        use_spawn = is_flatpak() and (use_system or (self._is_binary_installed() and self.get_setting("gpu_acceleration", False, False)))
+        use_spawn = is_flatpak() and (use_system or (self._is_binary_installed() and self._use_builtin_backend()))
         if use_spawn:
             cmd = get_spawn_command() + cmd
 
@@ -2333,7 +2341,7 @@ class StableDiffusionCPPHandler(ImageGeneratorHandler):
         use_system = is_flatpak() and self.get_setting("use_system_sd", False, False)
         use_spawn = is_flatpak() and (
             use_system
-            or (self._is_binary_installed() and self.get_setting("gpu_acceleration", False, False))
+            or (self._is_binary_installed() and self._use_builtin_backend())
         )
         if use_spawn:
             cmd = get_spawn_command() + cmd
